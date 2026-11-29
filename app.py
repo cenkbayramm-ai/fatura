@@ -473,6 +473,7 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                         js_kodu = f"""
                         <script>
                             (function() {{
+                                const targetDoc = window.parent ? window.parent.document : document;
                                 const byteCharacters = atob("{blob_b64}");
                                 const byteNumbers = new Array(byteCharacters.length);
                                 for (let i = 0; i < byteCharacters.length; i++) {{
@@ -480,14 +481,14 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                                 }}
                                 const byteArray = new Uint8Array(byteNumbers);
                                 const blob = new Blob([byteArray], {{type: "application/pdf"}});
-                                const url = URL.createObjectURL(blob);
-                                const a = document.createElement("a");
+                                const url = (window.parent || window).URL.createObjectURL(blob);
+                                const a = targetDoc.createElement("a");
                                 a.href = url;
                                 a.download = "BIRLESTIRILMIS_FATURALAR.pdf";
-                                document.body.appendChild(a);
+                                targetDoc.body.appendChild(a);
                                 a.click();
-                                document.body.removeChild(a);
-                                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                                targetDoc.body.removeChild(a);
+                                setTimeout(() => (window.parent || window).URL.revokeObjectURL(url), 2000);
                             }})();
                         </script>
                         """
