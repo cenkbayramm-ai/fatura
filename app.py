@@ -374,15 +374,28 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 st.title("🚀 E-Fatura Toplu İşlem & Dönüştürücü")
 st.markdown("XML faturalarınızı veya faturaları içeren ZIP arşivlerini buraya yükleyin. İşlem tamamlandığında **4 farklı dosya türü** hemen aşağıda belirecektir.")
 
+if "son_yukleme_imzasi" not in st.session_state:
+    st.session_state.son_yukleme_imzasi = None
+
 uploaded_files = st.file_uploader("Fatura Arşivlerinizi Seçin (XML/ZIP)", accept_multiple_files=True, type=['xml', 'zip'])
 
-if st.button("Faturaları Çevir & Dönüştür", type="primary"):
+guncel_imza = tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else None
+yeni_dosya_yuklendi = bool(guncel_imza) and (guncel_imza != st.session_state.son_yukleme_imzasi)
+
+buton_basildi = st.button("Faturaları Çevir & Dönüştür", type="primary")
+
+if yeni_dosya_yuklendi:
+    st.session_state.son_yukleme_imzasi = guncel_imza
+
+oto_tetikle = yeni_dosya_yuklendi or buton_basildi
+
+if oto_tetikle:
     if not uploaded_files:
         st.warning("Lütfen işlem yapmadan önce dosya yükleyin.")
     else:
         durum_metni = st.empty()
         ilerleme_cubugu = st.progress(0)
-        durum_metni.info("Arşivler açılıyor ve XML dosyaları taranıyor...")
+        durum_metni.info("Dosya yüklendi, arşivler açılıyor ve XML dosyaları taranıyor...")
 
         with tempfile.TemporaryDirectory() as work_dir:
             xml_dosyalari = []
