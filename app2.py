@@ -28,11 +28,8 @@ MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB üstünde otomatik indirmeyi
 PDF_BATCH_SIZE = 100  # Büyük arşivlerde kademeli birleştirme parça boyutu
 IMAGE_FETCH_TIMEOUT = 1.5  # Dış görsel/QR indirme zaman aşımı (sn)
 
-# Alternatif sunucu adresleri
-ALTERNATIF_SUNUCULAR = [
-    ("Sunucu 1", "https://fatura-2.streamlit.app"),
-    ("Sunucu 2", "https://fatura-3.streamlit.app"),
-]
+SUNUCU_1_URL = "https://fatura-2.streamlit.app"
+SUNUCU_2_URL = "https://fatura-3.streamlit.app"
 
 @st.cache_resource
 def islem_kilidini_al():
@@ -60,6 +57,21 @@ except Exception:
     pass
 
 st.set_page_config(page_title="E-Fatura Akıllı Asistan", page_icon="📄", layout="wide")
+
+def aktif_sunucu_fatura3_mu() -> bool:
+    try:
+        headers = getattr(st.context, "headers", None) or {}
+        host = (headers.get("Host") or headers.get("host") or "").lower()
+        origin = (headers.get("Origin") or headers.get("origin") or "").lower()
+        referer = (headers.get("Referer") or headers.get("referer") or "").lower()
+        return "fatura-3" in host or "fatura-3" in origin or "fatura-3" in referer
+    except Exception:
+        return False
+
+def alternatif_sunucu_bilgisi():
+    if aktif_sunucu_fatura3_mu():
+        return [("Sunucu 1", SUNUCU_1_URL)]
+    return [("Sunucu 2", SUNUCU_2_URL)]
 
 # ==========================================
 # YARDIMCI FONKSİYONLAR
@@ -431,8 +443,9 @@ def parcalari_birlestir(parca_dosyalari, cikti_yolu):
 st.title("🚀 E-Fatura Toplu İşlem & Dönüştürücü")
 st.markdown("XML faturalarınızı veya faturaları içeren ZIP arşivlerini buraya yükleyin. İşlem tamamlandığında **4 farklı dosya türü** hemen aşağıda belirecektir.")
 
-sunucu_linkleri_md = " | ".join([f"[{ad}]({url})" for ad, url in ALTERNATIF_SUNUCULAR])
-st.info(f"⚡ **Yoğunluk / Eşzamanlı İşlem Durumunda Alternatif Sunucular:** {sunucu_linkleri_md}")
+alternatifler = alternatif_sunucu_bilgisi()
+sunucu_linkleri_md = " | ".join([f"[{ad}]({url})" for ad, url in alternatifler])
+st.info(f"⚡ **Yoğunluk varsa bekleyin ya da alternatif sunuculara geçiş yapın:** {sunucu_linkleri_md}")
 
 if "son_yukleme_imzasi" not in st.session_state:
     st.session_state.son_yukleme_imzasi = None
@@ -459,8 +472,7 @@ if oto_tetikle:
 
         if not ISLEM_KILIDI.acquire(blocking=False):
             durum_metni.warning(
-                f"⏳ Bu sunucuda şu anda başka bir dönüştürme işlemi sürüyor. "
-                f"Bellek güvenliği için sıranız bekleniyor veya beklemeden şuradan devam edebilirsiniz: {sunucu_linkleri_md}"
+                f"⏳ Yoğunluk var; bekleyin ya da alternatif sunuculara geçiş yapın: {sunucu_linkleri_md}"
             )
             ISLEM_KILIDI.acquire()
 
@@ -687,4 +699,4 @@ if oto_tetikle:
             ISLEM_KILIDI.release()
 
 st.markdown("---")
-st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
+st.caption(f"Alternatif sunucu: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
