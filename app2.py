@@ -28,8 +28,11 @@ MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB üstünde otomatik indirmeyi
 PDF_BATCH_SIZE = 100  # Büyük arşivlerde kademeli birleştirme parça boyutu
 IMAGE_FETCH_TIMEOUT = 1.5  # Dış görsel/QR indirme zaman aşımı (sn)
 
-SUNUCU_1_URL = "https://fatura-2.streamlit.app"
-SUNUCU_2_URL = "https://fatura-3.streamlit.app"
+TUM_SUNUCULAR = [
+    ("fatura-2", "Sunucu 1", "https://fatura-2.streamlit.app"),
+    ("fatura-3", "Sunucu 2", "https://fatura-3.streamlit.app"),
+    ("fatura-4", "Sunucu 3", "https://fatura-4.streamlit.app"),
+]
 
 @st.cache_resource
 def islem_kilidini_al():
@@ -58,20 +61,24 @@ except Exception:
 
 st.set_page_config(page_title="E-Fatura Akıllı Asistan", page_icon="📄", layout="wide")
 
-def aktif_sunucu_fatura3_mu() -> bool:
+def aktif_sunucu_anahtari() -> str:
     try:
         headers = getattr(st.context, "headers", None) or {}
-        host = (headers.get("Host") or headers.get("host") or "").lower()
-        origin = (headers.get("Origin") or headers.get("origin") or "").lower()
-        referer = (headers.get("Referer") or headers.get("referer") or "").lower()
-        return "fatura-3" in host or "fatura-3" in origin or "fatura-3" in referer
+        birlesik = " ".join([
+            str(headers.get("Host") or headers.get("host") or ""),
+            str(headers.get("Origin") or headers.get("origin") or ""),
+            str(headers.get("Referer") or headers.get("referer") or ""),
+        ]).lower()
+        for anahtar, _, _ in TUM_SUNUCULAR:
+            if anahtar in birlesik:
+                return anahtar
     except Exception:
-        return False
+        pass
+    return "fatura-2"
 
 def alternatif_sunucu_bilgisi():
-    if aktif_sunucu_fatura3_mu():
-        return [("Sunucu 1", SUNUCU_1_URL)]
-    return [("Sunucu 2", SUNUCU_2_URL)]
+    aktif = aktif_sunucu_anahtari()
+    return [(ad, url) for anahtar, ad, url in TUM_SUNUCULAR if anahtar != aktif]
 
 # ==========================================
 # YARDIMCI FONKSİYONLAR
@@ -699,4 +706,4 @@ if oto_tetikle:
             ISLEM_KILIDI.release()
 
 st.markdown("---")
-st.caption(f"Alternatif sunucu: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
+st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
