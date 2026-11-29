@@ -7,6 +7,7 @@ import gc
 import base64
 import zipfile
 import tempfile
+import threading
 import subprocess
 import urllib.request
 import urllib.parse
@@ -17,12 +18,21 @@ from PyPDF2 import PdfMerger
 import pandas as pd
 import time
 
-# --- YOL AYARLARI ---
+# --- YOL VE LİMİT AYARLARI ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMP_DIR = tempfile.gettempdir()
 WK_DIR = os.path.join(TEMP_DIR, "wkhtmltox")
 WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
-MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024  # 15 MB üstünde tarayıcıyı yormamak için butondan indir
+
+MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB üstünde otomatik indirmeyi durdur
+PDF_BATCH_SIZE = 100  # Büyük arşivlerde kademeli birleştirme parça boyutu
+IMAGE_FETCH_TIMEOUT = 1.5  # Dış görsel/QR indirme zaman aşımı (sn)
+
+@st.cache_resource
+def islem_kilidini_al():
+    return threading.Semaphore(1)
+
+ISLEM_KILIDI = islem_kilidini_al()
 
 # --- LİNUX İÇİN PDF MOTORUNU TEMP KLASÖRÜNE KURMA ---
 @st.cache_resource
@@ -62,7 +72,8 @@ def tum_arsivleri_ac(klasor_yolu):
                                 zip_ref.extractall(root_dir)
                             os.remove(dosya_yolu)
                             bulundu = True
-                        except Exception: pass
+                        except Exception:
+                            pass
 
 def faturanin_tarihini_bul(xml_path):
     try:
@@ -82,9 +93,11 @@ def verileri_cikar(xml_path):
             raw_content = f.read()
         if raw_content.startswith(b'\xef\xbb\xbf'):
             raw_content = raw_content[3:]
-            
+
         xml_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
         tree = etree.fromstring(raw_content, parser=xml_parser)
+        del raw_content
+
         namespaces = {
             'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
             'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'
@@ -93,7 +106,8 @@ def verileri_cikar(xml_path):
         f_tarih = tree.findtext('.//cbc:IssueDate', namespaces=namespaces, default='')
         if f_tarih:
             parts = f_tarih.split('-')
-            if len(parts) == 3: f_tarih = f"{parts[2]}.{parts[1]}.{parts[0]}"
+            if len(parts) == 3:
+                f_tarih = f"{parts[2]}.{parts[1]}.{parts[0]}"
 
         f_no = tree.findtext('.//cbc:ID', namespaces=namespaces, default='')
 
@@ -106,7 +120,7 @@ def verileri_cikar(xml_path):
 
         vkn_tckn = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID', namespaces=namespaces, default='').strip()
         toplam = float(tree.findtext('.//cac:LegalMonetaryTotal/cbc:PayableAmount', namespaces=namespaces, default='0'))
-        
+
         matrah1 = matrah10 = matrah20 = 0.0
         kdv1 = kdv10 = kdv20 = 0.0
 
@@ -130,7 +144,6 @@ def verileri_cikar(xml_path):
         bedel = matrah1 + matrah10 + matrah20
         kdv_toplam = kdv1 + kdv10 + kdv20
 
-        # Fatura Özeti
         fatura_dict = {
             'F.TARİH': f_tarih,
             'F.NO': f_no,
@@ -147,7 +160,6 @@ def verileri_cikar(xml_path):
             'KDV20': round(kdv20, 2)
         }
 
-        # Ürün (Kalem) Listesi
         urun_listesi = []
         for line in tree.findall('.//cac:InvoiceLine', namespaces=namespaces):
             urun_kodu = line.findtext('.//cac:Item/cac:SellersItemIdentification/cbc:ID', namespaces=namespaces, default='').strip()
@@ -176,21 +188,24 @@ def verileri_cikar(xml_path):
     except Exception:
         return None, []
 
-def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None):
+def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None, gorsel_onbellek=None, gorsel_indir_aktif=True):
+    if gorsel_onbellek is None:
+        gorsel_onbellek = {}
+
     try:
         with open(xml_path, 'rb') as f:
             raw_content = f.read()
-            
+
         if raw_content.startswith(b'\xef\xbb\xbf'):
             raw_content = raw_content[3:]
-            
+
         is_bim = b'1750051846' in raw_content or b'earsivbimxslt' in raw_content
-            
+
         raw_content = re.sub(br'<\?xml-stylesheet[^>]*\?>', b'', raw_content)
         xml_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
         tree = etree.fromstring(raw_content, parser=xml_parser)
         del raw_content
-        
+
         for elem in tree.iter():
             if elem.text and type(elem.tag) == str:
                 tag_name = etree.QName(elem).localname
@@ -201,15 +216,17 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                             deger = float(metin)
                             if 'Price' in tag_name:
                                 elem.text = f"{deger:.4f}".rstrip('0').rstrip('.')
-                                if not elem.text: elem.text = "0"
+                                if not elem.text:
+                                    elem.text = "0"
                             elif 'Quantity' in tag_name:
                                 elem.text = f"{deger:.2f}".rstrip('0').rstrip('.')
-                                if not elem.text: elem.text = "0"
+                                if not elem.text:
+                                    elem.text = "0"
                             else:
                                 elem.text = f"{deger:.2f}"
                         except Exception:
                             pass
-        
+
         namespaces = {
             'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
             'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'
@@ -219,7 +236,8 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         xslt_content = None
         for obj in tree.findall('.//cbc:EmbeddedDocumentBinaryObject', namespaces):
-            if not obj.text: continue
+            if not obj.text:
+                continue
             try:
                 decoded = base64.b64decode(obj.text.strip(), validate=False)
                 if decoded.startswith(b'PK\x03\x04'):
@@ -233,8 +251,10 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                                     break
                 elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
                     xslt_content = decoded
-                if xslt_content: break
-            except Exception: pass
+                if xslt_content:
+                    break
+            except Exception:
+                pass
 
         if not xslt_content:
             for elem in tree.iter():
@@ -256,8 +276,10 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                                             break
                         elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
                             xslt_content = decoded
-                    except Exception: pass
-                    if xslt_content: break
+                    except Exception:
+                        pass
+                    if xslt_content:
+                        break
 
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
             with open(bim_xslt_path, 'rb') as f_bim:
@@ -267,10 +289,12 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             with open(fallback_xslt_path, 'rb') as f_sablon:
                 xslt_content = f_sablon.read()
 
-        if not xslt_content: return False, "Şablon bulunamadı."
+        if not xslt_content:
+            return False, "Şablon bulunamadı."
 
         transform = None
         xslt_parser = etree.XMLParser(recover=True, no_network=True)
+
         def _seq_to_or(m):
             lhs = m.group(1)
             items = [x.strip() for x in m.group(2).split(',')]
@@ -290,67 +314,81 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             return etree.XSLT(xslt_root)
 
         try:
-            if xslt_content: transform = sablon_derle(xslt_content)
-        except Exception: pass
-        
+            if xslt_content:
+                transform = sablon_derle(xslt_content)
+        except Exception:
+            pass
+
         if transform is None and fallback_xslt_path and os.path.exists(fallback_xslt_path):
             try:
                 with open(fallback_xslt_path, 'rb') as f_sablon:
                     transform = sablon_derle(f_sablon.read())
-            except Exception: pass
+            except Exception:
+                pass
 
-        if transform is None: return False, "Şablon kilitlendi."
+        if transform is None:
+            return False, "Şablon kilitlendi."
 
         html_dom = transform(tree)
         html_str = str(html_dom)
-        
+
         def resim_indirici(match):
             full_tag = match.group(0)
             resim_url = match.group(1)
+            if not gorsel_indir_aktif:
+                return full_tag
             try:
                 if 'qr.sovostr.com/qr?data=' in resim_url or fatura_uuid:
-                    if fatura_uuid: dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={fatura_uuid}"
-                    else: dogrulama_linki = html.unescape(urllib.parse.unquote(resim_url.split('data=', 1)[-1]))
-                    
+                    if fatura_uuid:
+                        dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={fatura_uuid}"
+                    else:
+                        dogrulama_linki = html.unescape(urllib.parse.unquote(resim_url.split('data=', 1)[-1]))
                     safe_data = urllib.parse.quote(dogrulama_linki)
                     hedef_url = f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={safe_data}"
                     yeni_tag_format = '<img src="{yeni_src}" style="width: 110px; height: 110px;" alt="QR Code" align="right" />'
                 else:
                     hedef_url = urllib.parse.quote(resim_url, safe=":/&?=")
                     yeni_tag_format = full_tag.replace(resim_url, "{yeni_src}")
-                    
+
+                if hedef_url in gorsel_onbellek:
+                    return yeni_tag_format.format(yeni_src=gorsel_onbellek[hedef_url])
+
                 req = urllib.request.Request(hedef_url, headers={'User-Agent': 'Mozilla/5.0'})
-                with urllib.request.urlopen(req, timeout=2) as response:
+                with urllib.request.urlopen(req, timeout=IMAGE_FETCH_TIMEOUT) as response:
                     img_data = response.read()
-                    
+
                 ext = "png"
-                if "jpeg" in resim_url.lower() or "jpg" in resim_url.lower(): ext = "jpeg"
+                if "jpeg" in resim_url.lower() or "jpg" in resim_url.lower():
+                    ext = "jpeg"
                 yeni_src = f"data:image/{ext};base64,{base64.b64encode(img_data).decode('utf-8')}"
+                if len(gorsel_onbellek) < 300:
+                    gorsel_onbellek[hedef_url] = yeni_src
                 return yeni_tag_format.format(yeni_src=yeni_src)
             except Exception:
-                return full_tag 
+                return full_tag
 
         html_str = re.sub(r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>', resim_indirici, html_str, flags=re.IGNORECASE)
         html_str = re.sub(r'href=["\']https?://[^"\']+\.css["\']', 'href=""', html_str, flags=re.IGNORECASE)
-        
+
         config = pdfkit.configuration(wkhtmltopdf=WK_PATH)
         options = {
-            'page-size': 'A4', 
-            'encoding': "UTF-8", 
+            'page-size': 'A4',
+            'encoding': "UTF-8",
             'enable-local-file-access': "",
             'enable-javascript': "",
-            'javascript-delay': 300,
-            'no-outline': None, 
+            'javascript-delay': 200,
+            'no-outline': None,
             'quiet': '',
             'load-error-handling': 'ignore',
             'load-media-error-handling': 'ignore'
         }
-        
+
         try:
             try:
                 pdfkit.from_string(html_str, output_pdf_path, configuration=config, options=options)
             except IOError as e:
-                if not (os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) > 10): raise e
+                if not (os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) > 10):
+                    raise e
         except Exception:
             if fallback_xslt_path and os.path.exists(fallback_xslt_path):
                 with open(fallback_xslt_path, 'rb') as f_sablon:
@@ -360,13 +398,26 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                     pdfkit.from_string(html_str_yedek, output_pdf_path, configuration=config, options=options)
             else:
                 return False, "PDF Motoru çöktü."
-        
+
         if not os.path.exists(output_pdf_path) or os.path.getsize(output_pdf_path) < 10:
             return False, "PDF dosyası fiziksel olarak oluşturulamadı."
-            
+
         return True, ""
     except Exception as e:
         return False, f"Teknik Hata: {str(e)}"
+
+def parcalari_birleştir(parca_dosyalari, cikti_yolu):
+    merger = PdfMerger()
+    for p_dosya in parca_dosyalari:
+        if os.path.exists(p_dosya):
+            merger.append(p_dosya)
+    merger.write(cikti_yolu)
+    merger.close()
+    for p_dosya in parca_dosyalari:
+        try:
+            os.remove(p_dosya)
+        except Exception:
+            pass
 
 # ==========================================
 # ANA EKRAN YÜZÜ
@@ -378,6 +429,7 @@ if "son_yukleme_imzasi" not in st.session_state:
     st.session_state.son_yukleme_imzasi = None
 
 uploaded_files = st.file_uploader("Fatura Arşivlerinizi Seçin (XML/ZIP)", accept_multiple_files=True, type=['xml', 'zip'])
+dis_gorsel_indir = st.checkbox("Harici QR ve görselleri indir (büyük arşivlerde daha hızlı işlem için kapatabilirsiniz)", value=True)
 
 guncel_imza = tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else None
 yeni_dosya_yuklendi = bool(guncel_imza) and (guncel_imza != st.session_state.son_yukleme_imzasi)
@@ -395,192 +447,232 @@ if oto_tetikle:
     else:
         durum_metni = st.empty()
         ilerleme_cubugu = st.progress(0)
-        durum_metni.info("Dosya yüklendi, arşivler açılıyor ve XML dosyaları taranıyor...")
 
-        with tempfile.TemporaryDirectory() as work_dir:
-            xml_dosyalari = []
-            
-            for uploaded_file in uploaded_files:
-                hedef_yol = os.path.join(work_dir, uploaded_file.name)
-                with open(hedef_yol, "wb") as f:
-                    f.write(uploaded_file.getbuffer())
-            
-            tum_arsivleri_ac(work_dir)
+        if not ISLEM_KILIDI.acquire(blocking=False):
+            durum_metni.info("⏳ Sunucuda başka bir dönüştürme işlemi sürüyor, bellek güvenliği için sıranız bekleniyor...")
+            ISLEM_KILIDI.acquire()
 
-            for root, _, files in os.walk(work_dir):
-                for file in files:
-                    tam_yol = os.path.join(root, file)
-                    if file.lower().endswith('.xml'):
-                        if tam_yol not in xml_dosyalari:
-                            xml_dosyalari.append(tam_yol)
-                    elif not file.lower().endswith(('.pdf', '.html', '.htm', '.xslt', '.png', '.jpg')):
-                        try:
-                            with open(tam_yol, 'rb') as tf:
-                                head = tf.read(250)
-                                if b'<?xml' in head or b'<Invoice' in head:
-                                    if tam_yol not in xml_dosyalari:
-                                        xml_dosyalari.append(tam_yol)
-                        except: pass
+        try:
+            durum_metni.info("Dosya yüklendi, arşivler açılıyor ve XML dosyaları taranıyor...")
 
-            if not xml_dosyalari:
-                ilerleme_cubugu.empty()
-                durum_metni.empty()
-                st.error("Yüklenen dosyaların içinde geçerli bir XML bulunamadı.")
-            else:
-                xml_dosyalari.sort(key=lambda x: faturanin_tarihini_bul(x))
-                toplam_fatura = len(xml_dosyalari)
-                
-                merger = PdfMerger()
-                basarili_sayisi = 0
-                basarisiz_sayisi = 0
-                hata_loglari = []
-                
-                fatura_listesi = []
-                urun_listesi = []
-                
-                varsayilan_sablon = os.path.join(BASE_DIR, "sablon.xslt")
-                bim_sablon = os.path.join(BASE_DIR, "bim_sablon.xslt")
-                
-                for idx, xml_yol in enumerate(xml_dosyalari):
-                    durum_metni.info(f"Fatura işleniyor: {idx + 1} / {toplam_fatura} ({os.path.basename(xml_yol)})")
-                    fatura_verisi, urunler = verileri_cikar(xml_yol)
-                    if fatura_verisi: fatura_listesi.append(fatura_verisi)
-                    if urunler: urun_listesi.extend(urunler)
+            with tempfile.TemporaryDirectory() as work_dir:
+                xml_dosyalari = []
 
-                    pdf_cikti = os.path.join(work_dir, f"fatura_{idx}.pdf")
-                    basarili_mi, hata_mesaji = xml_to_pdf(xml_yol, pdf_cikti, fallback_xslt_path=varsayilan_sablon, bim_xslt_path=bim_sablon)
-                    
-                    if basarili_mi:
-                        merger.append(pdf_cikti)
-                        basarili_sayisi += 1
-                    else:
-                        basarisiz_sayisi += 1
-                        hata_loglari.append(f"Fatura ({os.path.basename(xml_yol)}): {hata_mesaji}")
+                for uploaded_file in uploaded_files:
+                    hedef_yol = os.path.join(work_dir, uploaded_file.name)
+                    with open(hedef_yol, "wb") as f:
+                        f.write(uploaded_file.getbuffer())
 
-                    try:
-                        os.remove(xml_yol)
-                    except Exception:
-                        pass
-                    if idx % 15 == 0:
-                        gc.collect()
-                    ilerleme_cubugu.progress(min((idx + 1) / toplam_fatura, 1.0))
-                
-                ilerleme_cubugu.empty()
+                tum_arsivleri_ac(work_dir)
 
-                if basarili_sayisi > 0:
-                    durum_metni.info("Birleştirilmiş PDF, CSV ve Excel dosyaları hazırlanıyor...")
-                    st.success(f"✅ İşlem Tamamlandı! {basarili_sayisi} adet fatura dönüştürüldü.")
-                    st.markdown("---")
-                    
-                    col1, col2 = st.columns(2)
-                    col3, col4 = st.columns(2)
-                    
-                    final_pdf_yolu = os.path.join(work_dir, "BIRLESTIRILMIS_FATURALAR.pdf")
-                    merger.write(final_pdf_yolu)
-                    merger.close()
-                    with open(final_pdf_yolu, "rb") as pdf_file:
-                        PDFbyte = pdf_file.read()
-                    try:
-                        os.remove(final_pdf_yolu)
-                    except Exception:
-                        pass
-                        
-                    if len(PDFbyte) <= MAX_AUTO_DOWNLOAD_BYTES:
-                        blob_b64 = base64.b64encode(PDFbyte).decode()
-                        js_kodu = f"""
-                        <script>
-                            (function() {{
-                                const targetDoc = window.parent ? window.parent.document : document;
-                                const byteCharacters = atob("{blob_b64}");
-                                const byteNumbers = new Array(byteCharacters.length);
-                                for (let i = 0; i < byteCharacters.length; i++) {{
-                                    byteNumbers[i] = byteCharacters.charCodeAt(i);
-                                }}
-                                const byteArray = new Uint8Array(byteNumbers);
-                                const blob = new Blob([byteArray], {{type: "application/pdf"}});
-                                const url = (window.parent || window).URL.createObjectURL(blob);
-                                const a = targetDoc.createElement("a");
-                                a.href = url;
-                                a.download = "BIRLESTIRILMIS_FATURALAR.pdf";
-                                targetDoc.body.appendChild(a);
-                                a.click();
-                                targetDoc.body.removeChild(a);
-                                setTimeout(() => (window.parent || window).URL.revokeObjectURL(url), 2000);
-                            }})();
-                        </script>
-                        """
-                        components.html(js_kodu, height=0)
-                        del blob_b64
-                    else:
-                        st.info("Birleştirilmiş PDF 15 MB'tan büyük olduğu için tarayıcıyı kilitlememek adına otomatik indirilmedi; aşağıdaki **1. Birleştirilmiş PDF İndir** butonundan indirebilirsiniz.")
-                    
-                    # BUTON 1: PDF
-                    with col1:
-                        st.download_button(
-                            label="📄 1. Birleştirilmiş PDF İndir",
-                            data=PDFbyte,
-                            file_name="BIRLESTIRILMIS_FATURALAR.pdf",
-                            mime="application/pdf",
-                            use_container_width=True
+                for root, _, files in os.walk(work_dir):
+                    for file in files:
+                        tam_yol = os.path.join(root, file)
+                        if file.lower().endswith('.xml'):
+                            if tam_yol not in xml_dosyalari:
+                                xml_dosyalari.append(tam_yol)
+                        elif not file.lower().endswith(('.pdf', '.html', '.htm', '.xslt', '.png', '.jpg')):
+                            try:
+                                with open(tam_yol, 'rb') as tf:
+                                    head = tf.read(250)
+                                    if b'<?xml' in head or b'<Invoice' in head:
+                                        if tam_yol not in xml_dosyalari:
+                                            xml_dosyalari.append(tam_yol)
+                            except Exception:
+                                pass
+
+                if not xml_dosyalari:
+                    ilerleme_cubugu.empty()
+                    durum_metni.empty()
+                    st.error("Yüklenen dosyaların içinde geçerli bir XML bulunamadı.")
+                else:
+                    xml_dosyalari.sort(key=lambda x: faturanin_tarihini_bul(x))
+                    toplam_fatura = len(xml_dosyalari)
+
+                    basarili_sayisi = 0
+                    basarisiz_sayisi = 0
+                    hata_loglari = []
+
+                    fatura_listesi = []
+                    urun_listesi = []
+                    gorsel_onbellek = {}
+
+                    mevcut_parca = PdfMerger()
+                    mevcut_parca_sayisi = 0
+                    parca_dosyalari = []
+
+                    varsayilan_sablon = os.path.join(BASE_DIR, "sablon.xslt")
+                    bim_sablon = os.path.join(BASE_DIR, "bim_sablon.xslt")
+
+                    for idx, xml_yol in enumerate(xml_dosyalari):
+                        durum_metni.info(f"Fatura işleniyor: {idx + 1} / {toplam_fatura} ({os.path.basename(xml_yol)})")
+                        fatura_verisi, urunler = verileri_cikar(xml_yol)
+                        if fatura_verisi:
+                            fatura_listesi.append(fatura_verisi)
+                        if urunler:
+                            urun_listesi.extend(urunler)
+
+                        pdf_cikti = os.path.join(work_dir, f"fatura_{idx}.pdf")
+                        basarili_mi, hata_mesaji = xml_to_pdf(
+                            xml_yol,
+                            pdf_cikti,
+                            fallback_xslt_path=varsayilan_sablon,
+                            bim_xslt_path=bim_sablon,
+                            gorsel_onbellek=gorsel_onbellek,
+                            gorsel_indir_aktif=dis_gorsel_indir
                         )
-                    
-                    if fatura_listesi:
-                        df_fatura = pd.DataFrame(fatura_listesi)
-                        
-                        # BUTON 2: LUCA CSV
-                        luca_cols = ['F.TARİH', 'F.NO', 'FİRMA İSMİ', 'BEDEL', 'KDV', 'TOPLAM', 'MATRAH1 ', 'KDV1', 'MATRAH10', 'KDV10', 'MATRAH20', 'KDV20']
-                        df_csv = df_fatura[luca_cols]
-                        csv_data = df_csv.to_csv(index=False, sep=';', decimal=',').encode('cp1254', errors='replace')
-                        with col2:
+
+                        if basarili_mi:
+                            mevcut_parca.append(pdf_cikti)
+                            mevcut_parca_sayisi += 1
+                            basarili_sayisi += 1
+
+                            if mevcut_parca_sayisi >= PDF_BATCH_SIZE:
+                                parca_yolu = os.path.join(work_dir, f"parca_{len(parca_dosyalari)}.pdf")
+                                mevcut_parca.write(parca_yolu)
+                                mevcut_parca.close()
+                                parca_dosyalari.append(parca_yolu)
+                                mevcut_parca = PdfMerger()
+                                mevcut_parca_sayisi = 0
+                        else:
+                            basarisiz_sayisi += 1
+                            hata_loglari.append(f"Fatura ({os.path.basename(xml_yol)}): {hata_mesaji}")
+
+                        for gecici in (xml_yol, pdf_cikti):
+                            try:
+                                if os.path.exists(gecici):
+                                    os.remove(gecici)
+                            except Exception:
+                                pass
+
+                        if idx % 15 == 0:
+                            gc.collect()
+                        ilerleme_cubugu.progress(min((idx + 1) / toplam_fatura, 1.0))
+
+                    if mevcut_parca_sayisi > 0:
+                        parca_yolu = os.path.join(work_dir, f"parca_{len(parca_dosyalari)}.pdf")
+                        mevcut_parca.write(parca_yolu)
+                        mevcut_parca.close()
+                        parca_dosyalari.append(parca_yolu)
+                    else:
+                        mevcut_parca.close()
+
+                    gorsel_onbellek.clear()
+                    ilerleme_cubugu.empty()
+
+                    if basarili_sayisi > 0:
+                        durum_metni.info("Birleştirilmiş PDF, CSV ve Excel dosyaları hazırlanıyor...")
+                        st.success(f"✅ İşlem Tamamlandı! {basarili_sayisi} adet fatura dönüştürüldü.")
+                        st.markdown("---")
+
+                        col1, col2 = st.columns(2)
+                        col3, col4 = st.columns(2)
+
+                        final_pdf_yolu = os.path.join(work_dir, "BIRLESTIRILMIS_FATURALAR.pdf")
+                        parcalari_birleştir(parca_dosyalari, final_pdf_yolu)
+
+                        with open(final_pdf_yolu, "rb") as pdf_file:
+                            PDFbyte = pdf_file.read()
+                        try:
+                            os.remove(final_pdf_yolu)
+                        except Exception:
+                            pass
+
+                        if len(PDFbyte) <= MAX_AUTO_DOWNLOAD_BYTES:
+                            blob_b64 = base64.b64encode(PDFbyte).decode()
+                            js_kodu = f"""
+                            <script>
+                                (function() {{
+                                    const targetDoc = window.parent ? window.parent.document : document;
+                                    const byteCharacters = atob("{blob_b64}");
+                                    const byteNumbers = new Array(byteCharacters.length);
+                                    for (let i = 0; i < byteCharacters.length; i++) {{
+                                        byteNumbers[i] = byteCharacters.charCodeAt(i);
+                                    }}
+                                    const byteArray = new Uint8Array(byteNumbers);
+                                    const blob = new Blob([byteArray], {{type: "application/pdf"}});
+                                    const url = (window.parent || window).URL.createObjectURL(blob);
+                                    const a = targetDoc.createElement("a");
+                                    a.href = url;
+                                    a.download = "BIRLESTIRILMIS_FATURALAR.pdf";
+                                    targetDoc.body.appendChild(a);
+                                    a.click();
+                                    targetDoc.body.removeChild(a);
+                                    setTimeout(() => (window.parent || window).URL.revokeObjectURL(url), 2000);
+                                }})();
+                            </script>
+                            """
+                            components.html(js_kodu, height=0)
+                            del blob_b64
+                        else:
+                            st.info("Birleştirilmiş PDF 10 MB'tan büyük olduğu için tarayıcıyı kilitlememek adına otomatik indirilmedi; aşağıdaki **1. Birleştirilmiş PDF İndir** butonundan indirebilirsiniz.")
+
+                        with col1:
                             st.download_button(
-                                label="📑 2. Luca CSV Aktarım",
-                                data=csv_data,
-                                file_name="LUCA_AKTARIM.csv",
-                                mime="text/csv",
+                                label="📄 1. Birleştirilmiş PDF İndir",
+                                data=PDFbyte,
+                                file_name="BIRLESTIRILMIS_FATURALAR.pdf",
+                                mime="application/pdf",
                                 use_container_width=True
                             )
 
-                        # BUTON 3: FATURA EXCEL
-                        io_fatura = io.BytesIO()
-                        df_fatura.to_excel(io_fatura, index=False, engine='openpyxl', sheet_name='Faturalar')
-                        io_fatura.seek(0)
-                        with col3:
-                            st.download_button(
-                                label="📊 3. Fatura Excel Listesi",
-                                data=io_fatura,
-                                file_name="FATURA_LISTESI.xlsx",
-                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                use_container_width=True
-                            )
-                            
-                        # BUTON 4: ÜRÜN EXCEL
-                        if urun_listesi:
-                            df_urun = pd.DataFrame(urun_listesi)
-                            io_urun = io.BytesIO()
-                            df_urun.to_excel(io_urun, index=False, engine='openpyxl', sheet_name='Ürünler')
-                            io_urun.seek(0)
-                            with col4:
+                        if fatura_listesi:
+                            df_fatura = pd.DataFrame(fatura_listesi)
+
+                            luca_cols = ['F.TARİH', 'F.NO', 'FİRMA İSMİ', 'BEDEL', 'KDV', 'TOPLAM', 'MATRAH1 ', 'KDV1', 'MATRAH10', 'KDV10', 'MATRAH20', 'KDV20']
+                            df_csv = df_fatura[luca_cols]
+                            csv_data = df_csv.to_csv(index=False, sep=';', decimal=',').encode('cp1254', errors='replace')
+                            with col2:
                                 st.download_button(
-                                    label="📦 4. Ürün Excel Listesi",
-                                    data=io_urun,
-                                    file_name="URUN_LISTESI.xlsx",
+                                    label="📑 2. Luca CSV Aktarım",
+                                    data=csv_data,
+                                    file_name="LUCA_AKTARIM.csv",
+                                    mime="text/csv",
+                                    use_container_width=True
+                                )
+
+                            io_fatura = io.BytesIO()
+                            df_fatura.to_excel(io_fatura, index=False, engine='openpyxl', sheet_name='Faturalar')
+                            io_fatura.seek(0)
+                            with col3:
+                                st.download_button(
+                                    label="📊 3. Fatura Excel Listesi",
+                                    data=io_fatura,
+                                    file_name="FATURA_LISTESI.xlsx",
                                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                     use_container_width=True
                                 )
-                    gc.collect()
-                    durum_metni.empty()
-                    
-                    st.markdown("---")
-                    if basarisiz_sayisi > 0:
-                        st.info(f"Not: {basarisiz_sayisi} adet fatura sorunlu olduğu için atlandı.")
-                        with st.expander("⚠️ Hata Detaylarını Görmek İçin Tıklayın"):
-                            for log in hata_loglari:
-                                st.write(log)
-                else:
-                    durum_metni.empty()
-                    st.error("Hiçbir fatura dönüştürülemedi.")
-                    for log in hata_loglari:
-                        st.error(log)
+
+                            if urun_listesi:
+                                df_urun = pd.DataFrame(urun_listesi)
+                                io_urun = io.BytesIO()
+                                df_urun.to_excel(io_urun, index=False, engine='openpyxl', sheet_name='Ürünler')
+                                io_urun.seek(0)
+                                with col4:
+                                    st.download_button(
+                                        label="📦 4. Ürün Excel Listesi",
+                                        data=io_urun,
+                                        file_name="URUN_LISTESI.xlsx",
+                                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        use_container_width=True
+                                    )
+
+                        gc.collect()
+                        durum_metni.empty()
+
+                        st.markdown("---")
+                        if basarisiz_sayisi > 0:
+                            st.info(f"Not: {basarisiz_sayisi} adet fatura sorunlu olduğu için atlandı.")
+                            with st.expander("⚠️ Hata Detaylarını Görmek İçin Tıklayın"):
+                                for log in hata_loglari:
+                                    st.write(log)
+                    else:
+                        durum_metni.empty()
+                        st.error("Hiçbir fatura dönüştürülemedi.")
+                        for log in hata_loglari:
+                            st.error(log)
+        finally:
+            ISLEM_KILIDI.release()
 
 st.markdown("---")
 st.caption("Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
