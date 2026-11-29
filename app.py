@@ -28,6 +28,12 @@ MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB üstünde otomatik indirmeyi
 PDF_BATCH_SIZE = 100  # Büyük arşivlerde kademeli birleştirme parça boyutu
 IMAGE_FETCH_TIMEOUT = 1.5  # Dış görsel/QR indirme zaman aşımı (sn)
 
+# Alternatif sunucu adresleri
+ALTERNATIF_SUNUCULAR = [
+    ("Sunucu 1", "https://fatura-2.streamlit.app"),
+    ("Sunucu 2", "https://fatura-3.streamlit.app"),
+]
+
 @st.cache_resource
 def islem_kilidini_al():
     return threading.Semaphore(1)
@@ -406,7 +412,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
     except Exception as e:
         return False, f"Teknik Hata: {str(e)}"
 
-def parcalari_birleştir(parca_dosyalari, cikti_yolu):
+def parcalari_birlestir(parca_dosyalari, cikti_yolu):
     merger = PdfMerger()
     for p_dosya in parca_dosyalari:
         if os.path.exists(p_dosya):
@@ -424,6 +430,9 @@ def parcalari_birleştir(parca_dosyalari, cikti_yolu):
 # ==========================================
 st.title("🚀 E-Fatura Toplu İşlem & Dönüştürücü")
 st.markdown("XML faturalarınızı veya faturaları içeren ZIP arşivlerini buraya yükleyin. İşlem tamamlandığında **4 farklı dosya türü** hemen aşağıda belirecektir.")
+
+sunucu_linkleri_md = " | ".join([f"[{ad}]({url})" for ad, url in ALTERNATIF_SUNUCULAR])
+st.info(f"⚡ **Yoğunluk / Eşzamanlı İşlem Durumunda Alternatif Sunucular:** {sunucu_linkleri_md}")
 
 if "son_yukleme_imzasi" not in st.session_state:
     st.session_state.son_yukleme_imzasi = None
@@ -449,7 +458,10 @@ if oto_tetikle:
         ilerleme_cubugu = st.progress(0)
 
         if not ISLEM_KILIDI.acquire(blocking=False):
-            durum_metni.info("⏳ Sunucuda başka bir dönüştürme işlemi sürüyor, bellek güvenliği için sıranız bekleniyor...")
+            durum_metni.warning(
+                f"⏳ Bu sunucuda şu anda başka bir dönüştürme işlemi sürüyor. "
+                f"Bellek güvenliği için sıranız bekleniyor veya beklemeden şuradan devam edebilirsiniz: {sunucu_linkleri_md}"
+            )
             ISLEM_KILIDI.acquire()
 
         try:
@@ -569,7 +581,7 @@ if oto_tetikle:
                         col3, col4 = st.columns(2)
 
                         final_pdf_yolu = os.path.join(work_dir, "BIRLESTIRILMIS_FATURALAR.pdf")
-                        parcalari_birleştir(parca_dosyalari, final_pdf_yolu)
+                        parcalari_birlestir(parca_dosyalari, final_pdf_yolu)
 
                         with open(final_pdf_yolu, "rb") as pdf_file:
                             PDFbyte = pdf_file.read()
@@ -675,4 +687,4 @@ if oto_tetikle:
             ISLEM_KILIDI.release()
 
 st.markdown("---")
-st.caption("Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
+st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
