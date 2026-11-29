@@ -1,29 +1,55 @@
-name: Sync app2.py and app3.py with app.py
+name: Streamlit Uyandir
 
 on:
-  push:
-    branches: [ "main" ]
-    paths:
-      - "app.py"
-
-permissions:
-  contents: write
+  schedule:
+    # Pazar hariç her gün (Pzt-Cmt) Türkiye saatiyle 07:45'te (UTC 04:45) çalışır
+    - cron: '45 4 * * 1-6'
+  workflow_dispatch:
 
 jobs:
-  sync:
+  wake-up:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Copy app.py to app2.py and app3.py
+      - name: Python Kurulumu
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Playwright Kurulumu
         run: |
-          cp app.py app2.py
-          cp app.py app3.py
-      - name: Commit and push if changed
+          pip install playwright
+          playwright install chromium
+
+      - name: Uygulamaları Ziyaret Et ve Uyandır
         run: |
-          if ! git diff --quiet app2.py app3.py; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add app2.py app3.py
-            git commit -m "chore: sync app2.py and app3.py from app.py"
-            git push
-          fi
+          python - << 'EOF'
+          from playwright.sync_api import sync_playwright
+          import time
+
+          urls = [
+              "https://fatura-2.streamlit.app/",
+              "https://fatura-3.streamlit.app/",
+              "https://fatura-4.streamlit.app/",
+          ]
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              for url in urls:
+                  print(f"Kontrol ediliyor: {url}")
+                  page = browser.new_page()
+                  try:
+                      page.goto(url, timeout=60000)
+                      time.sleep(5)
+                      button = page.locator('button:has-text("Yes, get this app back up!")')
+                      if button.count() > 0:
+                          print(f"Uyuyordu, butonuna tıklandı: {url}")
+                          button.click()
+                          time.sleep(20)
+                      else:
+                          print(f"Zaten uyanık: {url}")
+                  except Exception as e:
+                      print(f"Hata ({url}): {e}")
+                  finally:
+                      page.close()
+              browser.close()
+          EOF
