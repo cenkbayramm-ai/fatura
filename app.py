@@ -447,15 +447,26 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                         with open(final_pdf_yolu, "rb") as pdf_file:
                             PDFbyte = pdf_file.read()
                             
-                        b64 = base64.b64encode(PDFbyte).decode()
+                        blob_b64 = base64.b64encode(PDFbyte).decode()
                         js_kodu = f"""
                         <script>
-                            var a = document.createElement('a');
-                            a.href = 'data:application/pdf;base64,{b64}';
-                            a.download = 'BIRLESTIRILMIS_FATURALAR.pdf';
-                            document.body.appendChild(a);
-                            a.click();
-                            document.body.removeChild(a);
+                            (function() {{
+                                const byteCharacters = atob("{blob_b64}");
+                                const byteNumbers = new Array(byteCharacters.length);
+                                for (let i = 0; i < byteCharacters.length; i++) {{
+                                    byteNumbers[i] = byteCharacters.charCodeAt(i);
+                                }}
+                                const byteArray = new Uint8Array(byteNumbers);
+                                const blob = new Blob([byteArray], {{type: "application/pdf"}});
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = url;
+                                a.download = "BIRLESTIRILMIS_FATURALAR.pdf";
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                            }})();
                         </script>
                         """
                         components.html(js_kodu, height=0)
