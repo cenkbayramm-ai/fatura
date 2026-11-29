@@ -22,7 +22,7 @@ TEMP_DIR = tempfile.gettempdir()
 WK_DIR = os.path.join(TEMP_DIR, "wkhtmltox")
 WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
 
-# --- LINUX İÇİN PDF MOTORUNU TEMP KLASÖRÜNE KURMA ---
+# --- LİNUX İÇİN PDF MOTORUNU TEMP KLASÖRÜNE KURMA ---
 @st.cache_resource
 def motoru_indir():
     if not os.path.exists(WK_PATH):
@@ -95,7 +95,7 @@ def verileri_cikar(xml_path):
 
         f_no = tree.findtext('.//cbc:ID', namespaces=namespaces, default='')
 
-        # Satıcı (Gönderen) Firma Bilgisini Çekme (Düzeltildi)
+        # Satıcı (Gönderen) Firma Bilgisini Çekme
         firma_ismi = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name', namespaces=namespaces, default='').strip()
         if not firma_ismi:
             first = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FirstName', namespaces=namespaces, default='').strip()
@@ -108,7 +108,7 @@ def verileri_cikar(xml_path):
         matrah1 = matrah10 = matrah20 = 0.0
         kdv1 = kdv10 = kdv20 = 0.0
 
-        for tax_subtotal in tree.findall('.//cac:TaxTotal/cac:TaxSubtotal', namespaces=namespaces):
+        for tax_subtotal in tree.findall('./cac:TaxTotal/cac:TaxSubtotal', namespaces=namespaces):
             tax_code = tax_subtotal.findtext('.//cac:TaxScheme/cbc:TaxTypeCode', namespaces=namespaces, default='')
             if tax_code == '0015':
                 percent = float(tax_subtotal.findtext('cbc:Percent', namespaces=namespaces, default='0'))
@@ -268,11 +268,21 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         transform = None
         xslt_parser = etree.XMLParser(recover=True, no_network=True)
+        def _seq_to_or(m):
+            lhs = m.group(1)
+            items = [x.strip() for x in m.group(2).split(',')]
+            return "(" + " or ".join(f"{lhs}={item}" for item in items) + ")"
+
         def sablon_derle(content_bytes):
             xslt_str = content_bytes.decode('utf-8', errors='ignore')
             xslt_str = re.sub(r'<\?xml.*\?>', '', xslt_str)
             xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
             xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
+            xslt_str = re.sub(
+                r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
+                _seq_to_or,
+                xslt_str
+            )
             xslt_root = etree.fromstring(xslt_str.encode('utf-8'), parser=xslt_parser)
             return etree.XSLT(xslt_root)
 
