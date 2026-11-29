@@ -453,9 +453,9 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                     ilerleme_cubugu.progress(min((idx + 1) / toplam_fatura, 1.0))
                 
                 ilerleme_cubugu.empty()
-                durum_metni.empty()
 
                 if basarili_sayisi > 0:
+                    durum_metni.info("Birleştirilmiş PDF, CSV ve Excel dosyaları hazırlanıyor...")
                     st.success(f"✅ İşlem Tamamlandı! {basarili_sayisi} adet fatura dönüştürüldü.")
                     st.markdown("---")
                     
@@ -467,6 +467,10 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                     merger.close()
                     with open(final_pdf_yolu, "rb") as pdf_file:
                         PDFbyte = pdf_file.read()
+                    try:
+                        os.remove(final_pdf_yolu)
+                    except Exception:
+                        pass
                         
                     if len(PDFbyte) <= MAX_AUTO_DOWNLOAD_BYTES:
                         blob_b64 = base64.b64encode(PDFbyte).decode()
@@ -550,6 +554,8 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                     use_container_width=True
                                 )
+                    gc.collect()
+                    durum_metni.empty()
                     
                     st.markdown("---")
                     if basarisiz_sayisi > 0:
@@ -558,6 +564,7 @@ if st.button("Faturaları Çevir & Dönüştür", type="primary"):
                             for log in hata_loglari:
                                 st.write(log)
                 else:
+                    durum_metni.empty()
                     st.error("Hiçbir fatura dönüştürülemedi.")
                     for log in hata_loglari:
                         st.error(log)
