@@ -26,7 +26,7 @@ WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
 
 MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB üstünde otomatik indirmeyi durdur
 PDF_BATCH_SIZE = 100  # Büyük arşivlerde kademeli birleştirme parça boyutu
-IMAGE_FETCH_TIMEOUT = 2.0  # Dış görsel/QR indirme zaman aşımı (sn)
+IMAGE_FETCH_TIMEOUT = 1.5  # Dış görsel/QR indirme zaman aşımı (sn)
 
 TUM_SUNUCULAR = [
     ("fatura-2", "Sunucu 1", "https://fatura-2.streamlit.app"),
@@ -47,10 +47,7 @@ def motoru_indir():
         tar_yolu = os.path.join(TEMP_DIR, "wk.tar.xz")
         for _ in range(3):
             try:
-                urllib.request.urlretrieve(
-                    "https://github.com/wkhtmltopdf/wkhtmltopdf/releases/download/0.12.4/wkhtmltox-0.12.4_linux-generic-amd64.tar.xz",
-                    tar_yolu
-                )
+                urllib.request.urlretrieve("https://github.com/wkhtmltopdf/wkhtmltopdf/releases/download/0.12.4/wkhtmltox-0.12.4_linux-generic-amd64.tar.xz", tar_yolu)
                 subprocess.run(["tar", "xf", tar_yolu, "-C", TEMP_DIR], check=True)
                 subprocess.run(["chmod", "+x", WK_PATH], check=True)
                 break
@@ -104,14 +101,35 @@ def tum_arsivleri_ac(klasor_yolu):
                             pass
 
 def faturanin_tarihini_bul(xml_path):
+    """
+    Faturanın IssueDate + IssueTime'ını 'YYYY-MM-DD HH:MM:SS' formatında döndürür.
+    Sıralama için güvenli (lexicographic) formatta olmalı.
+    """
     try:
-        with open(xml_path, 'r', encoding='utf-8', errors='ignore') as f:
-            icerik = f.read(4096)
-        tarih_match = re.search(r'<cbc:IssueDate>([^<]+)</cbc:IssueDate>', icerik)
-        saat_match = re.search(r'<cbc:IssueTime>([^<]+)</cbc:IssueTime>', icerik)
+        with open(xml_path, 'rb') as f:
+            raw = f.read()
+
+        if raw.startswith(b'\xef\xbb\xbf'):          
+            icerik = raw[3:].decode('utf-8', errors='ignore')
+        elif raw.startswith(b'\xff\xfe'):            
+            icerik = raw.decode('utf-16-le', errors='ignore')
+        elif raw.startswith(b'\xfe\xff'):            
+            icerik = raw.decode('utf-16-be', errors='ignore')
+        else:
+            icerik = raw.decode('utf-8', errors='ignore')
+
+        tarih_match = re.search(r'<(?:[\w.-]+:)?IssueDate\b[^>]*>([^<]+)</(?:[\w.-]+:)?IssueDate>', icerik)
+        saat_match = re.search(r'<(?:[\w.-]+:)?IssueTime\b[^>]*>([^<]+)</(?:[\w.-]+:)?IssueTime>', icerik)
+
         tarih = tarih_match.group(1).strip() if tarih_match else "9999-99-99"
-        saat = saat_match.group(1).strip() if saat_match else "00:00:00"
+        saat  = saat_match.group(1).strip()  if saat_match  else "00:00:00"
+
+        if re.match(r'^\d{2}[./-]\d{2}[./-]\d{4}$', tarih):
+            p = re.split(r'[./-]', tarih)
+            tarih = f"{p[2]}-{p[1]}-{p[0]}"
+
         return f"{tarih} {saat}"
+
     except Exception:
         return "9999-99-99 00:00:00"
 
@@ -215,31 +233,7 @@ def verileri_cikar(xml_path):
     except Exception:
         return None, []
 
-def _xslt_icerigini_coz(raw_text: str) -> bytes | None:
-    """Base64, ZIP içinde XSLT veya ham XSLT metnini çözümler."""
-    if not raw_text:
-        return None
-    temiz = raw_text.strip()
-    if '<xsl:stylesheet' in temiz or '<xsl:transform' in temiz:
-        return temiz.encode('utf-8')
-    try:
-        b64_temiz = "".join(temiz.split())
-        decoded = base64.b64decode(b64_temiz, validate=False)
-        if decoded.startswith(b'PK\x03\x04'):
-            mem_zip = io.BytesIO(decoded)
-            if zipfile.is_zipfile(mem_zip):
-                with zipfile.ZipFile(mem_zip) as z:
-                    for name in z.namelist():
-                        content = z.read(name)
-                        if b'<xsl:stylesheet' in content or b'<xsl:transform' in content:
-                            return content
-        elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
-            return decoded
-    except Exception:
-        pass
-    return None
-
-def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None, gorsel_onbellek=None, gorsel_indir_aktif=True, zorla_orijinal_xslt=True):
+def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None, gorsel_onbellek=None, gorsel_indir_aktif=True):
     if gorsel_onbellek is None:
         gorsel_onbellek = {}
 
@@ -257,6 +251,28 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         tree = etree.fromstring(raw_content, parser=xml_parser)
         del raw_content
 
+        # XML üzerinde ondalık basamak temizliği (XSLT format-number kullanmıyorsa işe yarar)
+        for elem in tree.iter():
+            if elem.text and type(elem.tag) == str:
+                tag_name = etree.QName(elem).localname
+                if any(x in tag_name for x in ['Amount', 'Quantity', 'Price', 'Percent', 'Rate']):
+                    metin = elem.text.strip()
+                    if re.match(r'^-?\d+\.\d{3,}$', metin):
+                        try:
+                            deger = float(metin)
+                            if 'Price' in tag_name:
+                                elem.text = f"{deger:.4f}".rstrip('0').rstrip('.')
+                                if not elem.text:
+                                    elem.text = "0"
+                            elif 'Quantity' in tag_name:
+                                elem.text = f"{deger:.2f}".rstrip('0').rstrip('.')
+                                if not elem.text:
+                                    elem.text = "0"
+                            else:
+                                elem.text = f"{deger:.2f}"
+                        except Exception:
+                            pass
+
         namespaces = {
             'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
             'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'
@@ -264,36 +280,52 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         uuid_node = tree.find('.//cbc:UUID', namespaces)
         fatura_uuid = uuid_node.text.strip() if uuid_node is not None and uuid_node.text else ""
 
-        # 1. Önce DocumentType='XSLT' veya filename='.xslt' olan AdditionalDocumentReference içinden ara
         xslt_content = None
-        for ref in tree.findall('.//cac:AdditionalDocumentReference', namespaces):
-            doc_type = (ref.findtext('cbc:DocumentType', default='', namespaces=namespaces) or '').strip().upper()
-            obj = ref.find('.//cbc:EmbeddedDocumentBinaryObject', namespaces)
-            if obj is not None and obj.text:
-                fname = (obj.get('filename') or '').strip().lower()
-                mime = (obj.get('mimeCode') or '').strip().lower()
-                if 'XSLT' in doc_type or fname.endswith('.xslt') or 'xslt' in mime:
-                    xslt_content = _xslt_icerigini_coz(obj.text)
-                    if xslt_content:
-                        break
+        for obj in tree.findall('.//cbc:EmbeddedDocumentBinaryObject', namespaces):
+            if not obj.text:
+                continue
+            try:
+                decoded = base64.b64decode(obj.text.strip(), validate=False)
+                if decoded.startswith(b'PK\x03\x04'):
+                    mem_zip = io.BytesIO(decoded)
+                    if zipfile.is_zipfile(mem_zip):
+                        with zipfile.ZipFile(mem_zip) as z:
+                            for name in z.namelist():
+                                content = z.read(name)
+                                if b'<xsl:stylesheet' in content or b'<xsl:transform' in content:
+                                    xslt_content = content
+                                    break
+                elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
+                    xslt_content = decoded
+                if xslt_content:
+                    break
+            except Exception:
+                pass
 
-        # 2. Bulunamadıysa tüm EmbeddedDocumentBinaryObject düğümlerini tara
-        if not xslt_content:
-            for obj in tree.findall('.//cbc:EmbeddedDocumentBinaryObject', namespaces):
-                if obj.text:
-                    xslt_content = _xslt_icerigini_coz(obj.text)
-                    if xslt_content:
-                        break
-
-        # 3. Hâlâ yoksa tüm uzun metin düğümlerini tara
         if not xslt_content:
             for elem in tree.iter():
                 if elem.text and len(elem.text.strip()) > 100:
-                    xslt_content = _xslt_icerigini_coz(elem.text)
+                    metin = elem.text.strip()
+                    if '<xsl:stylesheet' in metin or '<xsl:transform' in metin:
+                        xslt_content = metin.encode('utf-8')
+                        break
+                    try:
+                        decoded = base64.b64decode(metin, validate=False)
+                        if decoded.startswith(b'PK\x03\x04'):
+                            mem_zip = io.BytesIO(decoded)
+                            if zipfile.is_zipfile(mem_zip):
+                                with zipfile.ZipFile(mem_zip) as z:
+                                    for name in z.namelist():
+                                        content = z.read(name)
+                                        if b'<xsl:stylesheet' in content or b'<xsl:transform' in content:
+                                            xslt_content = content
+                                            break
+                        elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
+                            xslt_content = decoded
+                    except Exception:
+                        pass
                     if xslt_content:
                         break
-
-        gomulu_xslt_bulundu = xslt_content is not None
 
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
             with open(bim_xslt_path, 'rb') as f_bim:
@@ -306,7 +338,8 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         if not xslt_content:
             return False, "Şablon bulunamadı."
 
-        xslt_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
+        transform = None
+        xslt_parser = etree.XMLParser(recover=True, no_network=True)
 
         def _seq_to_or(m):
             lhs = m.group(1)
@@ -315,32 +348,24 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         def sablon_derle(content_bytes):
             xslt_str = content_bytes.decode('utf-8', errors='ignore')
-            # BOM ve XML bildirimini temizle
-            xslt_str = xslt_str.lstrip('\ufeff')
-            xslt_str = re.sub(r'<\?xml[^>]*\?>', '', xslt_str)
-            # XSLT 2.0 bildirimini 1.0'a çek (lxml uyumluluğu için)
-            xslt_str = re.sub(r'(<xsl:(?:stylesheet|transform)[^>]*?\bversion\s*=\s*["\'])2\.0(["\'])', r'\g<1>1.0\g<2>', xslt_str)
-            # Dış ağ import/include engelle
+            xslt_str = re.sub(r'<\?xml.*\?>', '', xslt_str)
             xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
             xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
-            # XPath 2.0 sequence karşılaştırmalarını XPath 1.0 'or' yapısına çevir
             xslt_str = re.sub(
-                r"([a-zA-Z0-9_:@/.\-\[\]]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
+                r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
                 _seq_to_or,
                 xslt_str
             )
             xslt_root = etree.fromstring(xslt_str.encode('utf-8'), parser=xslt_parser)
             return etree.XSLT(xslt_root)
 
-        transform = None
-        derleme_hatasi = ""
         try:
-            transform = sablon_derle(xslt_content)
-        except Exception as err:
-            derleme_hatasi = str(err)
+            if xslt_content:
+                transform = sablon_derle(xslt_content)
+        except Exception:
+            pass
 
-        # Gömülü XSLT hata verirse ve zorla_orijinal_xslt kapalıysa yedek şablona geç
-        if transform is None and not zorla_orijinal_xslt and fallback_xslt_path and os.path.exists(fallback_xslt_path):
+        if transform is None and fallback_xslt_path and os.path.exists(fallback_xslt_path):
             try:
                 with open(fallback_xslt_path, 'rb') as f_sablon:
                     transform = sablon_derle(f_sablon.read())
@@ -348,10 +373,32 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 pass
 
         if transform is None:
-            return False, f"Orijinal XSLT derlenemedi: {derleme_hatasi}"
+            return False, "Şablon kilitlendi."
 
         html_dom = transform(tree)
         html_str = str(html_dom)
+
+        # --- HTML ÜZERİNDE ONDALIK TEMİZLİĞİ (Görseldeki Sorunun Kesin Çözümü) ---
+        # Faturanın içindeki XSLT şablonu 6 haneli ondalıkları (örn: 818.109600) zorla basıyorsa,
+        # bu kod üretilen HTML'in sadece metin kısımlarını (etiketler arasını) bulup temizler.
+        def format_num(match):
+            try:
+                val = float(match.group(0))
+                return f"{val:.2f}".rstrip('0').rstrip('.')
+            except:
+                return match.group(0)
+
+        def process_text(m):
+            text = m.group(1)
+            if re.search(r'\b-?\d+\.\d{3,}', text):
+                text = re.sub(r'\b-?\d+\.\d{3,}', format_num, text)
+            return f">{text}<"
+
+        try:
+            html_str = re.sub(r'>([^<]+)<', process_text, html_str)
+        except Exception:
+            pass
+        # -------------------------------------------------------------------------
 
         def resim_indirici(match):
             full_tag = match.group(0)
@@ -359,7 +406,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             if not gorsel_indir_aktif:
                 return full_tag
             try:
-                if 'qr.sovostr.com/qr?data=' in resim_url:
+                if 'qr.sovostr.com/qr?data=' in resim_url or fatura_uuid:
                     if fatura_uuid:
                         dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={fatura_uuid}"
                     else:
@@ -368,7 +415,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                     hedef_url = f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={safe_data}"
                     yeni_tag_format = '<img src="{yeni_src}" style="width: 110px; height: 110px;" alt="QR Code" align="right" />'
                 else:
-                    hedef_url = urllib.parse.quote(resim_url, safe=":/&?=%")
+                    hedef_url = urllib.parse.quote(resim_url, safe=":/&?=")
                     yeni_tag_format = full_tag.replace(resim_url, "{yeni_src}")
 
                 if hedef_url in gorsel_onbellek:
@@ -381,8 +428,6 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 ext = "png"
                 if "jpeg" in resim_url.lower() or "jpg" in resim_url.lower():
                     ext = "jpeg"
-                elif "svg" in resim_url.lower():
-                    ext = "svg+xml"
                 yeni_src = f"data:image/{ext};base64,{base64.b64encode(img_data).decode('utf-8')}"
                 if len(gorsel_onbellek) < 300:
                     gorsel_onbellek[hedef_url] = yeni_src
@@ -399,7 +444,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             'encoding': "UTF-8",
             'enable-local-file-access': "",
             'enable-javascript': "",
-            'javascript-delay': 400,
+            'javascript-delay': 200,
             'no-outline': None,
             'quiet': '',
             'load-error-handling': 'ignore',
@@ -412,21 +457,21 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             except IOError as e:
                 if not (os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) > 10):
                     raise e
-        except Exception as wk_err:
-            if not zorla_orijinal_xslt and fallback_xslt_path and os.path.exists(fallback_xslt_path):
+        except Exception:
+            if fallback_xslt_path and os.path.exists(fallback_xslt_path):
                 with open(fallback_xslt_path, 'rb') as f_sablon:
                     transform_yedek = sablon_derle(f_sablon.read())
                     html_str_yedek = str(transform_yedek(tree))
+                    html_str_yedek = re.sub(r'>([^<]+)<', process_text, html_str_yedek) # Yedek şablonda da temizle
                     html_str_yedek = re.sub(r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>', resim_indirici, html_str_yedek, flags=re.IGNORECASE)
                     pdfkit.from_string(html_str_yedek, output_pdf_path, configuration=config, options=options)
             else:
-                return False, f"PDF Motoru Hatası: {wk_err}"
+                return False, "PDF Motoru çöktü."
 
         if not os.path.exists(output_pdf_path) or os.path.getsize(output_pdf_path) < 10:
             return False, "PDF dosyası fiziksel olarak oluşturulamadı."
 
-        uyari = "" if gomulu_xslt_bulundu else " (Gömülü XSLT yoktu, yedek şablon kullanıldı)"
-        return True, uyari
+        return True, ""
     except Exception as e:
         return False, f"Teknik Hata: {str(e)}"
 
@@ -457,12 +502,7 @@ if "son_yukleme_imzasi" not in st.session_state:
     st.session_state.son_yukleme_imzasi = None
 
 uploaded_files = st.file_uploader("Fatura Arşivlerinizi Seçin (XML/ZIP)", accept_multiple_files=True, type=['xml', 'zip'])
-
-col_opt1, col_opt2 = st.columns(2)
-with col_opt1:
-    dis_gorsel_indir = st.checkbox("Harici QR ve görselleri indir (büyük arşivlerde daha hızlı işlem için kapatabilirsiniz)", value=True)
-with col_opt2:
-    yedek_sablona_dus = st.checkbox("Orijinal XSLT hata verirse yedek şablon (sablon.xslt) kullan", value=True)
+dis_gorsel_indir = st.checkbox("Harici QR ve görselleri indir (büyük arşivlerde daha hızlı işlem için kapatabilirsiniz)", value=True)
 
 guncel_imza = tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else None
 yeni_dosya_yuklendi = bool(guncel_imza) and (guncel_imza != st.session_state.son_yukleme_imzasi)
@@ -521,6 +561,7 @@ if oto_tetikle:
                     durum_metni.empty()
                     st.error("Yüklenen dosyaların içinde geçerli bir XML bulunamadı.")
                 else:
+                    # --- Tarihe göre sıralama ---
                     xml_dosyalari.sort(key=lambda x: faturanin_tarihini_bul(x))
                     toplam_fatura = len(xml_dosyalari)
 
@@ -554,16 +595,13 @@ if oto_tetikle:
                             fallback_xslt_path=varsayilan_sablon,
                             bim_xslt_path=bim_sablon,
                             gorsel_onbellek=gorsel_onbellek,
-                            gorsel_indir_aktif=dis_gorsel_indir,
-                            zorla_orijinal_xslt=not yedek_sablona_dus
+                            gorsel_indir_aktif=dis_gorsel_indir
                         )
 
                         if basarili_mi:
                             mevcut_parca.append(pdf_cikti)
                             mevcut_parca_sayisi += 1
                             basarili_sayisi += 1
-                            if hata_mesaji:
-                                hata_loglari.append(f"Bilgi ({os.path.basename(xml_yol)}): {hata_mesaji}")
 
                             if mevcut_parca_sayisi >= PDF_BATCH_SIZE:
                                 parca_yolu = os.path.join(work_dir, f"parca_{len(parca_dosyalari)}.pdf")
@@ -695,10 +733,22 @@ if oto_tetikle:
                                         use_container_width=True
                                     )
 
-                    durum_metni.empty()
-                    if hata_loglari:
-                        with st.expander(f"⚠️ İşlem Notları / Hatalar ({len(hata_loglari)})"):
-                            for log in hata_loglari:
-                                st.write(log)
+                        gc.collect()
+                        durum_metni.empty()
+
+                        st.markdown("---")
+                        if basarisiz_sayisi > 0:
+                            st.info(f"Not: {basarisiz_sayisi} adet fatura sorunlu olduğu için atlandı.")
+                            with st.expander("⚠️ Hata Detaylarını Görmek İçin Tıklayın"):
+                                for log in hata_loglari:
+                                    st.write(log)
+                    else:
+                        durum_metni.empty()
+                        st.error("Hiçbir fatura dönüştürülemedi.")
+                        for log in hata_loglari:
+                            st.error(log)
         finally:
             ISLEM_KILIDI.release()
+
+st.markdown("---")
+st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
