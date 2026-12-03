@@ -24,9 +24,9 @@ TEMP_DIR = tempfile.gettempdir()
 WK_DIR = os.path.join(TEMP_DIR, "wkhtmltox")
 WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
 
-MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024  # 10 MB üstünde otomatik indirmeyi durdur
-PDF_BATCH_SIZE = 100  # Büyük arşivlerde kademeli birleştirme parça boyutu
-IMAGE_FETCH_TIMEOUT = 1.5  # Dış görsel/QR indirme zaman aşımı (sn)
+MAX_AUTO_DOWNLOAD_BYTES = 10 * 1024 * 1024
+PDF_BATCH_SIZE = 100
+IMAGE_FETCH_TIMEOUT = 1.5
 
 TUM_SUNUCULAR = [
     ("fatura-2", "Sunucu 1", "https://fatura-2.streamlit.app"),
@@ -40,7 +40,6 @@ def islem_kilidini_al():
 
 ISLEM_KILIDI = islem_kilidini_al()
 
-# --- LİNUX İÇİN PDF MOTORUNU TEMP KLASÖRÜNE KURMA ---
 @st.cache_resource
 def motoru_indir():
     if not os.path.exists(WK_PATH):
@@ -80,9 +79,6 @@ def alternatif_sunucu_bilgisi():
     aktif = aktif_sunucu_anahtari()
     return [(ad, url) for anahtar, ad, url in TUM_SUNUCULAR if anahtar != aktif]
 
-# ==========================================
-# YARDIMCI FONKSİYONLAR
-# ==========================================
 def tum_arsivleri_ac(klasor_yolu):
     bulundu = True
     while bulundu:
@@ -101,10 +97,6 @@ def tum_arsivleri_ac(klasor_yolu):
                             pass
 
 def faturanin_tarihini_bul(xml_path):
-    """
-    Faturanın IssueDate + IssueTime'ını 'YYYY-MM-DD HH:MM:SS' formatında döndürür.
-    Sıralama için güvenli (lexicographic) formatta olmalı.
-    """
     try:
         with open(xml_path, 'rb') as f:
             raw = f.read()
@@ -156,8 +148,8 @@ def verileri_cikar(xml_path):
                 f_tarih = f"{parts[2]}.{parts[1]}.{parts[0]}"
 
         f_no = tree.findtext('.//cbc:ID', namespaces=namespaces, default='')
-
         firma_ismi = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name', namespaces=namespaces, default='').strip()
+        
         if not firma_ismi:
             first = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FirstName', namespaces=namespaces, default='').strip()
             last = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FamilyName', namespaces=namespaces, default='').strip()
@@ -245,29 +237,27 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             raw_content = raw_content[3:]
 
         is_bim = b'1750051846' in raw_content or b'earsivbimxslt' in raw_content
-
         raw_content = re.sub(br'<\?xml-stylesheet[^>]*\?>', b'', raw_content)
+        
         xml_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
         tree = etree.fromstring(raw_content, parser=xml_parser)
         del raw_content
 
-        # XML üzerinde ondalık basamak temizliği (XSLT format-number kullanmıyorsa işe yarar)
+        # --- KUSURSUZ SAYI FORMATLAMA (XML üzerinde) ---
         for elem in tree.iter():
             if elem.text and type(elem.tag) == str:
                 tag_name = etree.QName(elem).localname
                 if any(x in tag_name for x in ['Amount', 'Quantity', 'Price', 'Percent', 'Rate']):
                     metin = elem.text.strip()
-                    if re.match(r'^-?\d+\.\d{3,}$', metin):
+                    if re.match(r'^-?\d+([.,]\d+)?$', metin):
                         try:
-                            deger = float(metin)
-                            if 'Price' in tag_name:
+                            deger = float(metin.replace(',', '.'))
+                            if 'Price' in tag_name or 'Rate' in tag_name:
                                 elem.text = f"{deger:.4f}".rstrip('0').rstrip('.')
-                                if not elem.text:
-                                    elem.text = "0"
+                                if not elem.text: elem.text = "0"
                             elif 'Quantity' in tag_name:
                                 elem.text = f"{deger:.2f}".rstrip('0').rstrip('.')
-                                if not elem.text:
-                                    elem.text = "0"
+                                if not elem.text: elem.text = "0"
                             else:
                                 elem.text = f"{deger:.2f}"
                         except Exception:
@@ -348,7 +338,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         def sablon_derle(content_bytes):
             xslt_str = content_bytes.decode('utf-8', errors='ignore')
-            xslt_str = re.sub(r'<\?xml.*\?>', '', xslt_str)
+            xslt_str = re.sub(r'<\?xml.*?\?>', '', xslt_str)
             xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
             xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
             xslt_str = re.sub(
@@ -378,27 +368,18 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         html_dom = transform(tree)
         html_str = str(html_dom)
 
-        # --- HTML ÜZERİNDE ONDALIK TEMİZLİĞİ (Görseldeki Sorunun Kesin Çözümü) ---
-        # Faturanın içindeki XSLT şablonu 6 haneli ondalıkları (örn: 818.109600) zorla basıyorsa,
-        # bu kod üretilen HTML'in sadece metin kısımlarını (etiketler arasını) bulup temizler.
-        def format_num(match):
-            try:
-                val = float(match.group(0))
-                return f"{val:.2f}".rstrip('0').rstrip('.')
-            except:
-                return match.group(0)
-
+        # --- HTML İÇİNDEKİ BİRİM YAPIŞIKLIKLARINI DÜZELTME (Sayı formatına dokunmuyoruz!) ---
         def process_text(m):
             text = m.group(1)
-            if re.search(r'\b-?\d+\.\d{3,}', text):
-                text = re.sub(r'\b-?\d+\.\d{3,}', format_num, text)
+            # Sayı ve birim yapışıksa boşluk ekle (örn: 2BX -> 2 BX)
+            if re.search(r'(\d)(BX|NIU|KGM|LTR|MTR|GRM|MLT|Kutu|Adet|KG|LT|Ton|Paket)', text):
+                text = re.sub(r'(\d)(BX|NIU|KGM|LTR|MTR|GRM|MLT|Kutu|Adet|KG|LT|Ton|Paket)', r'\1 \2', text)
             return f">{text}<"
 
         try:
             html_str = re.sub(r'>([^<]+)<', process_text, html_str)
         except Exception:
             pass
-        # -------------------------------------------------------------------------
 
         def resim_indirici(match):
             full_tag = match.group(0)
@@ -439,6 +420,8 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         html_str = re.sub(r'href=["\']https?://[^"\']+\.css["\']', 'href=""', html_str, flags=re.IGNORECASE)
 
         config = pdfkit.configuration(wkhtmltopdf=WK_PATH)
+        
+        # YENİ: 'zoom': '0.85' eklendi. Böylece tablolar A4 sayfasına sığacak ve yazılar kesilmeyecek.
         options = {
             'page-size': 'A4',
             'encoding': "UTF-8",
@@ -448,7 +431,8 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             'no-outline': None,
             'quiet': '',
             'load-error-handling': 'ignore',
-            'load-media-error-handling': 'ignore'
+            'load-media-error-handling': 'ignore',
+            'zoom': '0.85' 
         }
 
         try:
@@ -462,7 +446,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 with open(fallback_xslt_path, 'rb') as f_sablon:
                     transform_yedek = sablon_derle(f_sablon.read())
                     html_str_yedek = str(transform_yedek(tree))
-                    html_str_yedek = re.sub(r'>([^<]+)<', process_text, html_str_yedek) # Yedek şablonda da temizle
+                    html_str_yedek = re.sub(r'>([^<]+)<', process_text, html_str_yedek)
                     html_str_yedek = re.sub(r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>', resim_indirici, html_str_yedek, flags=re.IGNORECASE)
                     pdfkit.from_string(html_str_yedek, output_pdf_path, configuration=config, options=options)
             else:
@@ -522,9 +506,7 @@ if oto_tetikle:
         ilerleme_cubugu = st.progress(0)
 
         if not ISLEM_KILIDI.acquire(blocking=False):
-            durum_metni.warning(
-                f"⏳ Yoğunluk var; bekleyin ya da alternatif sunuculara geçiş yapın: {sunucu_linkleri_md}"
-            )
+            durum_metni.warning(f"⏳ Yoğunluk var; bekleyin ya da alternatif sunuculara geçiş yapın: {sunucu_linkleri_md}")
             ISLEM_KILIDI.acquire()
 
         try:
@@ -561,7 +543,6 @@ if oto_tetikle:
                     durum_metni.empty()
                     st.error("Yüklenen dosyaların içinde geçerli bir XML bulunamadı.")
                 else:
-                    # --- Tarihe göre sıralama ---
                     xml_dosyalari.sort(key=lambda x: faturanin_tarihini_bul(x))
                     toplam_fatura = len(xml_dosyalari)
 
@@ -751,4 +732,4 @@ if oto_tetikle:
             ISLEM_KILIDI.release()
 
 st.markdown("---")
-st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter bitmez sunucudan kalıcı olarak silinir.")
+st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, işlem biter biter sunucudan kalıcı olarak silinir.")
