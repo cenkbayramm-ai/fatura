@@ -18,14 +18,14 @@ from PyPDF2 import PdfMerger
 import pandas as pd
 import time
 
-# --- YOL AYARLARI ---
+# --- YOL VE LİMİT AYARLARI ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMP_DIR = tempfile.gettempdir()
 WK_DIR = os.path.join(TEMP_DIR, "wkhtmltox")
 WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
-MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024 
 
-# --- SUNUCU AYARLARI (Geri Eklendi) ---
+MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024  # 15 MB üstünde tarayıcıyı yormamak için butondan indir
+
 TUM_SUNUCULAR = [
     ("fatura-2", "Sunucu 1", "https://fatura-2.streamlit.app"),
     ("fatura-3", "Sunucu 2", "https://fatura-3.streamlit.app"),
@@ -59,7 +59,6 @@ except Exception:
 
 st.set_page_config(page_title="E-Fatura Akıllı Asistan", page_icon="📄", layout="wide")
 
-# --- SUNUCU FONKSİYONLARI (Geri Eklendi) ---
 def aktif_sunucu_anahtari() -> str:
     try:
         headers = getattr(st.context, "headers", None) or {}
@@ -238,6 +237,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         tree = etree.fromstring(raw_content, parser=xml_parser)
         del raw_content
         
+        # XML üzerinde sayı temizliği (XSLT format-number kullanmıyorsa işe yarar, kullanıyorsa zaten XSLT düzeltir)
         for elem in tree.iter():
             if elem.text and type(elem.tag) == str:
                 tag_name = etree.QName(elem).localname
@@ -350,58 +350,6 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         html_dom = transform(tree)
         html_str = str(html_dom)
-
-        # --- KUSURSUZ HTML METİN TEMİZLİĞİ (Sayı Formatı ve Birim Yapışıklığı) ---
-        def format_html_text(m):
-            text = m.group(1)
-            
-            # 1. Birim yapışıklığını çöz (örn: 2BX -> 2 BX)
-            text = re.sub(r'(\d)(BX|NIU|KGM|LTR|MTR|GRM|MLT|Kutu|Adet|KG|LT|Ton|Paket|C62)', r'\1 \2', text)
-            
-            def trim_decimal(match):
-                num_str = match.group(0)
-                
-                # Hem virgül hem nokta varsa (Türkçe formatlı uzun ondalık: 1.234,5678)
-                if ',' in num_str and '.' in num_str:
-                    parts = num_str.split(',')
-                    if len(parts) == 2 and len(parts[1]) >= 3:
-                        try:
-                            # Noktaları kaldır, ondalığı noktaya çevir, float yap, tekrar Türkçe formata dön
-                            clean_num = parts[0].replace('.', '') + '.' + parts[1]
-                            val = f"{float(clean_num):.2f}"
-                            return f"{float(val):,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
-                        except: return num_str
-                    return num_str
-                    
-                # Sadece virgül varsa (Türkçe formatlı ondalık: 5352,455)
-                if ',' in num_str:
-                    parts = num_str.split(',')
-                    if len(parts) == 2 and len(parts[1]) >= 3:
-                        try:
-                            val = f"{float(num_str.replace(',', '.')):.2f}"
-                            return val.replace('.', ',')
-                        except: return num_str
-                        
-                # Sadece nokta varsa (İngilizce format: 5352.455 veya 5.352455)
-                if '.' in num_str:
-                    parts = num_str.split('.')
-                    if len(parts) == 2 and len(parts[1]) >= 3:
-                        try:
-                            val = f"{float(num_str):.2f}"
-                            return val.replace('.', ',') # Türkçe formatı
-                        except: return num_str
-                        
-                return num_str
-
-            # 3 veya daha fazla ondalık basamağı olan tüm sayıları bul
-            text = re.sub(r'\b\d+(?:[.,]\d+)+\b', trim_decimal, text)
-            return f">{text}<"
-
-        try:
-            html_str = re.sub(r'>([^<]+)<', format_html_text, html_str)
-        except Exception:
-            pass
-        # -----------------------------------------------------------------
         
         def resim_indirici(match):
             full_tag = match.group(0)
@@ -456,7 +404,6 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 with open(fallback_xslt_path, 'rb') as f_sablon:
                     transform_yedek = sablon_derle(f_sablon.read())
                     html_str_yedek = str(transform_yedek(tree))
-                    html_str_yedek = re.sub(r'>([^<]+)<', format_html_text, html_str_yedek)
                     html_str_yedek = re.sub(r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>', resim_indirici, html_str_yedek, flags=re.IGNORECASE)
                     pdfkit.from_string(html_str_yedek, output_pdf_path, configuration=config, options=options)
             else:
