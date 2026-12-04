@@ -113,7 +113,6 @@ def verileri_cikar(xml_path):
 
         f_no = tree.findtext('.//cbc:ID', namespaces=namespaces, default='')
 
-        # Satıcı (Gönderen) Firma Bilgisini Çekme
         firma_ismi = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name', namespaces=namespaces, default='').strip()
         if not firma_ismi:
             first = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FirstName', namespaces=namespaces, default='').strip()
@@ -146,7 +145,6 @@ def verileri_cikar(xml_path):
         bedel = matrah1 + matrah10 + matrah20
         kdv_toplam = kdv1 + kdv10 + kdv20
 
-        # Fatura Özeti
         fatura_dict = {
             'F.TARİH': f_tarih,
             'F.NO': f_no,
@@ -163,7 +161,6 @@ def verileri_cikar(xml_path):
             'KDV20': round(kdv20, 2)
         }
 
-        # Ürün (Kalem) Listesi
         urun_listesi = []
         for line in tree.findall('.//cac:InvoiceLine', namespaces=namespaces):
             urun_kodu = line.findtext('.//cac:Item/cac:SellersItemIdentification/cbc:ID', namespaces=namespaces, default='').strip()
@@ -327,20 +324,25 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             # 1. Birim yapışıklığını çöz (örn: 2BX -> 2 BX)
             text = re.sub(r'(\d)(BX|NIU|KGM|LTR|MTR|GRM|MLT|Kutu|Adet|KG|LT|Ton|Paket|C62)', r'\1 \2', text)
             
-            # 2. Çok uzun ondalık sayıları kısalt (örn: 818.109600 -> 818.11)
+            # 2. Çok uzun ondalık sayıları kısalt (örn: 5,352455 -> 5,35)
             def trim_decimal(match):
                 num_str = match.group(0)
                 if '.' in num_str and ',' in num_str:
                     return num_str # Türkçe binlik formatıdır (1.346,12), dokunma
+                
                 if '.' in num_str:
                     parts = num_str.split('.')
                     if len(parts) == 2 and len(parts[1]) >= 3:
-                        try: return f"{float(num_str):.2f}".rstrip('0').rstrip('.')
+                        try: 
+                            val = f"{float(num_str):.2f}".rstrip('0').rstrip('.')
+                            return val.replace('.', ',') # Türkçe virgül formatına çevir
                         except: return num_str
                 if ',' in num_str:
                     parts = num_str.split(',')
                     if len(parts) == 2 and len(parts[1]) >= 3:
-                        try: return f"{float(num_str.replace(',', '.')):.2f}".rstrip('0').rstrip('.')
+                        try: 
+                            val = f"{float(num_str.replace(',', '.')):.2f}".rstrip('0').rstrip('.')
+                            return val.replace('.', ',') # Türkçe virgül formatına çevir
                         except: return num_str
                 return num_str
 
