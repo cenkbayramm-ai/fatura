@@ -18,13 +18,12 @@ from PyPDF2 import PdfMerger
 import pandas as pd
 import time
 
-# --- YOL VE LİMİT AYARLARI ---
+# --- YOL AYARLARI ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMP_DIR = tempfile.gettempdir()
 WK_DIR = os.path.join(TEMP_DIR, "wkhtmltox")
 WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
-
-MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024  # 15 MB üstünde tarayıcıyı yormamak için butondan indir
+MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024 
 
 TUM_SUNUCULAR = [
     ("fatura-2", "Sunucu 1", "https://fatura-2.streamlit.app"),
@@ -38,7 +37,6 @@ def islem_kilidini_al():
 
 ISLEM_KILIDI = islem_kilidini_al()
 
-# --- LİNUX İÇİN PDF MOTORUNU TEMP KLASÖRÜNE KURMA ---
 @st.cache_resource
 def motoru_indir():
     if not os.path.exists(WK_PATH):
@@ -78,9 +76,6 @@ def alternatif_sunucu_bilgisi():
     aktif = aktif_sunucu_anahtari()
     return [(ad, url) for anahtar, ad, url in TUM_SUNUCULAR if anahtar != aktif]
 
-# ==========================================
-# YARDIMCI FONKSİYONLAR
-# ==========================================
 def tum_arsivleri_ac(klasor_yolu):
     bulundu = True
     while bulundu:
@@ -237,26 +232,6 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         tree = etree.fromstring(raw_content, parser=xml_parser)
         del raw_content
         
-        # XML üzerinde sayı temizliği (XSLT format-number kullanmıyorsa işe yarar, kullanıyorsa zaten XSLT düzeltir)
-        for elem in tree.iter():
-            if elem.text and type(elem.tag) == str:
-                tag_name = etree.QName(elem).localname
-                if any(x in tag_name for x in ['Amount', 'Quantity', 'Price', 'Percent', 'Rate']):
-                    metin = elem.text.strip()
-                    if re.match(r'^-?\d+\.\d{3,}$', metin):
-                        try:
-                            deger = float(metin)
-                            if 'Price' in tag_name:
-                                elem.text = f"{deger:.4f}".rstrip('0').rstrip('.')
-                                if not elem.text: elem.text = "0"
-                            elif 'Quantity' in tag_name:
-                                elem.text = f"{deger:.2f}".rstrip('0').rstrip('.')
-                                if not elem.text: elem.text = "0"
-                            else:
-                                elem.text = f"{deger:.2f}"
-                        except Exception:
-                            pass
-        
         namespaces = {
             'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
             'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'
@@ -265,6 +240,9 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         fatura_uuid = uuid_node.text.strip() if uuid_node is not None and uuid_node.text else ""
 
         xslt_content = None
+        
+        # --- GELİŞMİŞ XSLT ÇIKARMA (Sağdaki Detaylı Şablonu Bulmak İçin) ---
+        # 1. Yöntem: Bilinen etiketler üzerinden
         for obj in tree.findall('.//cbc:EmbeddedDocumentBinaryObject', namespaces):
             if not obj.text: continue
             try:
@@ -283,6 +261,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 if xslt_content: break
             except Exception: pass
 
+        # 2. Yöntem: Tüm XML içindeki uzun metinleri tara (Bazı faturalarda etiket farklı olabiliyor)
         if not xslt_content:
             for elem in tree.iter():
                 if elem.text and len(elem.text.strip()) > 100:
@@ -318,21 +297,14 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         transform = None
         xslt_parser = etree.XMLParser(recover=True, no_network=True)
-        def _seq_to_or(m):
-            lhs = m.group(1)
-            items = [x.strip() for x in m.group(2).split(',')]
-            return "(" + " or ".join(f"{lhs}={item}" for item in items) + ")"
 
         def sablon_derle(content_bytes):
             xslt_str = content_bytes.decode('utf-8', errors='ignore')
-            xslt_str = re.sub(r'<\?xml.*\?>', '', xslt_str)
+            # Sadece dışa bağımlılıkları temizle, XSLT mantığına dokunma
+            xslt_str = re.sub(r'<\?xml.*?\?>', '', xslt_str)
             xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
             xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
-            xslt_str = re.sub(
-                r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
-                _seq_to_or,
-                xslt_str
-            )
+            
             xslt_root = etree.fromstring(xslt_str.encode('utf-8'), parser=xslt_parser)
             return etree.XSLT(xslt_root)
 
@@ -346,7 +318,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                     transform = sablon_derle(f_sablon.read())
             except Exception: pass
 
-        if transform is None: return False, "Şablon kilitlendi."
+        if transform is None: return False, "Şablon derlenemedi."
 
         html_dom = transform(tree)
         html_str = str(html_dom)
@@ -386,12 +358,12 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             'encoding': "UTF-8", 
             'enable-local-file-access': "",
             'enable-javascript': "",
-            'javascript-delay': 300,
+            'javascript-delay': 500, # Barkod/QR yüklenmesi için süre artırıldı
             'no-outline': None, 
             'quiet': '',
             'load-error-handling': 'ignore',
             'load-media-error-handling': 'ignore',
-            'zoom': '0.85' # Tablonun sağdan kesilmesini önler
+            'zoom': '0.85' 
         }
         
         try:
