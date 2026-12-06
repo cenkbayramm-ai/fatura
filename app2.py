@@ -96,6 +96,7 @@ def verileri_cikar(xml_path):
             if len(parts) == 3: f_tarih = f"{parts[2]}.{parts[1]}.{parts[0]}"
 
         f_no = tree.findtext('.//cbc:ID', namespaces=namespaces, default='')
+        fatura_uuid = tree.findtext('.//cbc:UUID', namespaces=namespaces, default='').strip()
 
         # Satıcı (Gönderen) Firma Bilgisini Çekme
         firma_ismi = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name', namespaces=namespaces, default='').strip()
@@ -104,7 +105,20 @@ def verileri_cikar(xml_path):
             last = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FamilyName', namespaces=namespaces, default='').strip()
             firma_ismi = f"{first} {last}".strip()
 
+        firma_adres = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:StreetName', namespaces=namespaces, default='').strip()
+        firma_sehir = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:CityName', namespaces=namespaces, default='').strip()
+        firma_bolge = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:CitySubdivisionName', namespaces=namespaces, default='').strip()
+        firma_vd = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cac:TaxScheme/cbc:Name', namespaces=namespaces, default='').strip()
+
         vkn_tckn = tree.findtext('.//cac:AccountingSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID', namespaces=namespaces, default='').strip()
+
+        # Alıcı (Müşteri) Bilgisi
+        alici_ismi = tree.findtext('.//cac:AccountingCustomerParty/cac:Party/cac:PartyName/cbc:Name', namespaces=namespaces, default='').strip()
+        alici_vkn = tree.findtext('.//cac:AccountingCustomerParty/cac:Party/cac:PartyIdentification/cbc:ID', namespaces=namespaces, default='').strip()
+        alici_adres = tree.findtext('.//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:StreetName', namespaces=namespaces, default='').strip()
+        alici_sehir = tree.findtext('.//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CityName', namespaces=namespaces, default='').strip()
+        alici_bolge = tree.findtext('.//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CitySubdivisionName', namespaces=namespaces, default='').strip()
+        alici_vd = tree.findtext('.//cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cac:TaxScheme/cbc:Name', namespaces=namespaces, default='').strip()
         toplam = float(tree.findtext('.//cac:LegalMonetaryTotal/cbc:PayableAmount', namespaces=namespaces, default='0'))
         
         matrah1 = matrah10 = matrah20 = 0.0
@@ -134,8 +148,19 @@ def verileri_cikar(xml_path):
         fatura_dict = {
             'F.TARİH': f_tarih,
             'F.NO': f_no,
+            'FATURA_UUID': fatura_uuid,
             'VKN/TCKN': vkn_tckn,
             'FİRMA İSMİ': firma_ismi,
+            'FİRMA ADRES': firma_adres,
+            'FİRMA ŞEHİR': firma_sehir,
+            'FİRMA BÖLGE': firma_bolge,
+            'FİRMA VD': firma_vd,
+            'ALICI İSMİ': alici_ismi,
+            'ALICI VKN/TCKN': alici_vkn,
+            'ALICI ADRES': alici_adres,
+            'ALICI ŞEHİR': alici_sehir,
+            'ALICI BÖLGE': alici_bolge,
+            'ALICI VD': alici_vd,
             'BEDEL': round(bedel, 2),
             'KDV': round(kdv_toplam, 2),
             'TOPLAM': round(toplam, 2),
@@ -156,6 +181,9 @@ def verileri_cikar(xml_path):
             birim_fiyat = float(line.findtext('.//cac:Price/cbc:PriceAmount', namespaces=namespaces, default='0'))
             iskonto = float(line.findtext('.//cac:AllowanceCharge/cbc:Amount', namespaces=namespaces, default='0'))
             kdv_orani = float(line.findtext('.//cac:TaxTotal/cac:TaxSubtotal/cbc:Percent', namespaces=namespaces, default='0'))
+            kdv_tutari = float(line.findtext('.//cac:TaxTotal/cac:TaxSubtotal/cbc:TaxAmount', namespaces=namespaces, default='0'))
+            miktar_node = line.find('.//cbc:InvoicedQuantity', namespaces=namespaces)
+            birim = (miktar_node.get('unitCode') or '').strip() if miktar_node is not None else ''
             tutar = float(line.findtext('.//cbc:LineExtensionAmount', namespaces=namespaces, default='0'))
 
             urun_listesi.append({
@@ -169,6 +197,8 @@ def verileri_cikar(xml_path):
                 'Birim Fiyat': round(birim_fiyat, 4),
                 'İskonto Tutarı': round(iskonto, 2),
                 'KDV Oranı': f"%{int(kdv_orani)}",
+                'KDV Tutarı': round(kdv_tutari, 2),
+                'Birim': birim,
                 'KDV Hariç Tutar': round(tutar, 2)
             })
 
@@ -176,7 +206,186 @@ def verileri_cikar(xml_path):
     except Exception:
         return None, []
 
-def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None):
+def fatura_html_sablonu(fatura, urunler):
+    """Çıkarılmış fatura verilerinden resmi e-arşiv fatura düzeninde HTML üretir.
+    Gömülü XSLT şablonu (genellikle XSLT 2.0) lxml ile derlenemediği zaman
+    kullanılan yedek rendererdır; çıktı soldaki zip içindeki HTML'ye en yakın şekilde olur.
+    """
+    def tl(x):
+        try:
+            d = float(x or 0)
+        except Exception:
+            d = 0.0
+        s = f"{abs(d):,.2f}"
+        s = s.replace(",", "X").replace(".", ",").replace("X", ".")
+        return (("-" if d < 0 else "") + s + " TL")
+
+    firma = fatura.get('FİRMA İSMİ', '') or ''
+    vkn = fatura.get('VKN/TCKN', '') or ''
+    f_adres = fatura.get('FİRMA ADRES', '') or ''
+    f_sehir = fatura.get('FİRMA ŞEHİR', '') or ''
+    f_bolge = fatura.get('FİRMA BÖLGE', '') or ''
+    f_vd = fatura.get('FİRMA VD', '') or ''
+    f_no = fatura.get('F.NO', '') or ''
+    f_tarih = fatura.get('F.TARİH', '') or ''
+    uuid = fatura.get('FATURA_UUID', '') or ''
+    alici = fatura.get('ALICI İSMİ', '') or ''
+    alici_vkn = fatura.get('ALICI VKN/TCKN', '') or ''
+    alici_adres = fatura.get('ALICI ADRES', '') or ''
+    alici_sehir = fatura.get('ALICI ŞEHİR', '') or ''
+    alici_bolge = fatura.get('ALICI BÖLGE', '') or ''
+    alici_vd = fatura.get('ALICI VD', '') or ''
+
+    if uuid:
+        dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={uuid}"
+    else:
+        dogrulama_linki = ""
+    safe_data = urllib.parse.quote(dogrulama_linki, safe="")
+    qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={safe_data}"
+
+    rows = []
+    idx = 0
+    gross = 0.0
+    total_iskonto = 0.0
+    for u in urunler:
+        idx += 1
+        try:
+            miktar = float(u.get('Miktar', 0) or 0)
+            fiyat = float(u.get('Birim Fiyat', 0) or 0)
+            gross += miktar * fiyat
+        except Exception:
+            miktar = 0.0
+            fiyat = 0.0
+        try:
+            total_iskonto += float(u.get('İskonto Tutarı', 0) or 0)
+        except Exception:
+            pass
+        miktar_goster = f"{miktar:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        birim = u.get('Birim', '') or ''
+        if birim:
+            miktar_goster = miktar_goster + " " + birim
+        rows.append(
+            "<tr>"
+            f"<td class='c'>{idx}</td>"
+            f"<td>{u.get('Ürün Kodu','') or ''}</td>"
+            f"<td>{u.get('Ürün Adı','') or ''}</td>"
+            f"<td class='c'>{miktar_goster}</td>"
+            f"<td class='r'>{tl(fiyat)}</td>"
+            f"<td class='r'>{tl(u.get('İskonto Tutarı', 0))}</td>"
+            f"<td class='c'>{u.get('KDV Oranı','') or ''}</td>"
+            f"<td class='r'>{tl(u.get('KDV Tutarı', 0))}</td>"
+            f"<td class='r'>—</td>"
+            f"<td class='r'>{tl(u.get('KDV Hariç Tutar', 0))}</td>"
+            "</tr>"
+        )
+
+    try:
+        net = float(fatura.get('BEDEL', 0) or 0)
+    except Exception:
+        net = 0.0
+    try:
+        kdv_toplam = float(fatura.get('KDV', 0) or 0)
+    except Exception:
+        kdv_toplam = 0.0
+    try:
+        toplam = float(fatura.get('TOPLAM', 0) or 0)
+    except Exception:
+        toplam = 0.0
+    ara = net + kdv_toplam
+
+    kdv_satirlari = []
+    for tutar_key, matrah_key, label in (('KDV1', 'MATRAH1 ', '%1'), ('KDV10', 'MATRAH10', '%10'), ('KDV20', 'MATRAH20', '%20')):
+        try:
+            t = float(fatura.get(tutar_key, 0) or 0)
+        except Exception:
+            t = 0.0
+        try:
+            m = float(fatura.get(matrah_key, 0) or 0)
+        except Exception:
+            m = 0.0
+        if t:
+            kdv_satirlari.append("<tr><td class='nb'>KDV " + label + "</td><td class='nb r'>" + tl(m) + "</td><td class='nb r'>" + tl(t) + "</td></tr>")
+
+    firma_adres_satiri = " | ".join([x for x in [f_bolge, f_sehir] if x])
+    alici_adres_satiri = " | ".join([x for x in [alici_bolge, alici_sehir] if x])
+
+    html = f"""<!DOCTYPE html>
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<style>
+body{{font-family:'Tahoma','Times New Roman',Times,serif;font-size:11px;color:#666666;margin:16mm 13mm 12mm 13mm}}
+h1{{font-size:1.5em;text-transform:none;margin:0 0 10px 0;text-align:center}}
+h2{{font-size:1em;color:#7a1e1e;text-transform:uppercase;margin:7px 0 3px 0}}
+table{{width:100%;border-collapse:collapse;font-size:11px}}
+th,td{{border:1px solid #000;padding:2px 5px}}
+th{{background:#ececec}}
+td.r,th.r{{text-align:right}}
+td.c,th.c{{text-align:center}}
+.nb td,.nb th{{border:none;padding:1px 0}}
+.box{{border:1px solid #000;padding:6px 8px;margin:5px 0}}
+.w50{{width:50%;vertical-align:top}}
+.qr{{text-align:center;border:1px solid #000;padding:3px}}
+.tot td:first-child{{text-transform:uppercase;font-size:10.5px}}
+.tot .r{{font-weight:bold}}
+.grand{{font-size:12px;font-weight:bold;border-top:2px solid #000}}
+.small{{font-size:9.5px;color:#555}}
+</style></head>
+<body>
+<h1>E-ARŞİV FATURASI</h1>
+<table class="nb"><tr>
+<td class="w50">
+  <h2>Satıcı (Gönderen)</h2>
+  <div><b>{firma}</b></div>
+  <div>{f_adres}</div>
+  <div>{firma_adres_satiri}</div>
+  <div>VKN/TCKN: {vkn}</div>
+  <div>Vergi Dairesi: {f_vd}</div>
+</td>
+<td class="w50" style="text-align:center">
+  <div class="qr"><img src="{qr_url}" style="width:100px;height:100px" alt="QR Kod"/></div>
+  <div class="small">Doğrulama: {dogrulama_linki}</div>
+</td>
+</tr></table>
+
+<div class="box">
+  <table class="nb" style="width:100%"><tr>
+    <td style="width:33%"><b>FATURA NO:</b> {f_no}</td>
+    <td style="width:33%"><b>TARİH:</b> {f_tarih}</td>
+    <td style="width:33%"><b>FATURA TİPİ / PARA BİRİMİ:</b> SATIŞ / TRY</td>
+  </tr></table>
+</div>
+
+<h2>Alıcı (Müşteri)</h2>
+<div class="box">
+  <div><b>{alici}</b></div>
+  <div>{alici_adres}</div>
+  <div>{alici_adres_satiri}</div>
+  <div>VKN/TCKN: {alici_vkn}</div>
+  <div>Vergi Dairesi: {alici_vd}</div>
+</div>
+
+<table>
+<thead><tr><th class="c">Sıra</th><th>Mal Hizmet Kodu</th><th>Mal Hizmet Adı</th><th class="c">Miktar</th><th class="r">Birim Fiyat</th><th class="r">İskonto Tutarı</th><th class="c">KDV Oranı</th><th class="r">KDV Tutarı</th><th class="r">Diğer Vergiler</th><th class="r">Mal Hizmet Tutarı</th></tr></thead>
+<tbody>
+{"".join(rows)}
+</tbody>
+</table>
+
+<table class="tot">
+<tr><td>Mal Hizmet Toplam Tutar</td><td class='r'>{tl(gross)}</td></tr>
+<tr><td>İskonto Tutarı</td><td class='r'>{tl(total_iskonto)}</td></tr>
+<tr><td>KDV Hariç Tutar</td><td class='r'>{tl(net)}</td></tr>
+{"".join(kdv_satirlari)}
+<tr><td>KDV Toplamı</td><td class='r'>{tl(kdv_toplam)}</td></tr>
+<tr><td>Vergiler Dahil Toplam Tutar</td><td class='r'>{tl(ara)}</td></tr>
+<tr class="grand"><td>ÖDENECEK TUTAR</td><td class='r'>{tl(toplam)}</td></tr>
+</table>
+
+<div class="small">Not: Bu belge fatura XML'i üzerinden otomatik olarak oluşturulmuştur; gösterilen veriler e-arşiv portalıyla aynı kaynaktan gelmektedir.</div>
+</body></html>
+"""
+    return html
+
+def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None, fatura_verisi=None, urunler=None):
     try:
         with open(xml_path, 'rb') as f:
             raw_content = f.read()
@@ -299,10 +508,20 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                     transform = sablon_derle(f_sablon.read())
             except Exception: pass
 
-        if transform is None: return False, "Şablon kilitlendi."
-
-        html_dom = transform(tree)
-        html_str = str(html_dom)
+        html_str = None
+        if transform is not None:
+            try:
+                html_str = str(transform(tree))
+            except Exception:
+                html_str = None
+        if html_str is None:
+            # Gömülü/XSLT şablonu derlenemedi veya çalıştırılamadı (ör. XSLT 2.0 resmi şablon)
+            # veya şablon dosyası yok: verilerden doğrudan resmi fatura düzeninde HTML üret.
+            if fatura_verisi is None or urunler is None:
+                fatura_verisi, urunler = verileri_cikar(xml_path)
+            if not fatura_verisi:
+                return False, "Şablon bulunamadı ve fatura verisi çıkarılamadı."
+            html_str = fatura_html_sablonu(fatura_verisi, urunler)
         
         def resim_indirici(match):
             full_tag = match.group(0)
@@ -448,7 +667,7 @@ if oto_tetikle:
                     if urunler: urun_listesi.extend(urunler)
 
                     pdf_cikti = os.path.join(work_dir, f"fatura_{idx}.pdf")
-                    basarili_mi, hata_mesaji = xml_to_pdf(xml_yol, pdf_cikti, fallback_xslt_path=varsayilan_sablon, bim_xslt_path=bim_sablon)
+                    basarili_mi, hata_mesaji = xml_to_pdf(xml_yol, pdf_cikti, fallback_xslt_path=varsayilan_sablon, bim_xslt_path=bim_sablon, fatura_verisi=fatura_verisi, urunler=urunler)
                     
                     if basarili_mi:
                         merger.append(pdf_cikti)
