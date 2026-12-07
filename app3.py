@@ -256,6 +256,8 @@ def _xslt_10_uyumla(xslt_str):
     )
     xslt_str = re.sub(r'<xsl:sequence\b([^>]*)select=', r'<xsl:value-of\1select=', xslt_str)
     xslt_str = re.sub(r'</xsl:sequence>', '</xsl:value-of>', xslt_str)
+    # Geçersiz '/.cac:' vb. XPath yazımlarını düzelt
+    xslt_str = re.sub(r'/\.(cac|cbc|ext|ds|xades|ubl)\b', r'\1', xslt_str)
     return xslt_str
 
 def fatura_html_sablonu(fatura, urunler):
