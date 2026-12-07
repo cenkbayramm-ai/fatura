@@ -247,6 +247,8 @@ def _xslt_10_uyumla(xslt_str):
     xslt_str = re.sub(r'\s+xpath-default-namespace\s*=\s*["\'][^"\']*["\']', '', xslt_str)
     xslt_str = re.sub(r'\s+as\s*=\s*["\'][^"\']*["\']', '', xslt_str)
     xslt_str = re.sub(r'\s+exclude-result-prefixes\s*=\s*["\']#all["\']', '', xslt_str)
+    xslt_str = re.sub(r'\s+use-character-maps\s*=\s*["\'][^"\']*["\']', '', xslt_str)
+    xslt_str = re.sub(r'<xsl:character-map\b[^>]*>.*?</xsl:character-map>', '', xslt_str, flags=re.DOTALL)
     xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
     xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
     xslt_str = re.sub(
