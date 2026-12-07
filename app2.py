@@ -206,6 +206,55 @@ def verileri_cikar(xml_path):
     except Exception:
         return None, []
 
+# ==========================================
+# ŞABLON YARDIMCILARI (XSLT & HTML YEDEK)
+# ==========================================
+def _xslt_icerigini_coz(raw_text):
+    if not raw_text:
+        return None
+    metin = str(raw_text).strip()
+    if not metin:
+        return None
+    if '<xsl:stylesheet' in metin or '<xsl:transform' in metin:
+        return metin.encode('utf-8')
+    try:
+        decoded = base64.b64decode("".join(metin.split()), validate=False)
+        if decoded.startswith(b'PK\x03\x04'):
+            mem_zip = io.BytesIO(decoded)
+            if zipfile.is_zipfile(mem_zip):
+                with zipfile.ZipFile(mem_zip) as z:
+                    for name in z.namelist():
+                        content = z.read(name)
+                        if b'<xsl:stylesheet' in content or b'<xsl:transform' in content:
+                            return content
+        elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
+            return decoded
+    except Exception:
+        pass
+    return None
+
+def _xslt_10_uyumla(xslt_str):
+    xslt_str = xslt_str.lstrip('\ufeff')
+    xslt_str = re.sub(r'<\?xml.*?\?>', '', xslt_str)
+    xslt_str = re.sub(
+        r'(<xsl:(?:stylesheet|transform)[^>]*?)\bversion\s*=\s*["\']2\.0["\']',
+        r'\1version="1.0"',
+        xslt_str,
+    )
+    xslt_str = re.sub(r'\s+xpath-default-namespace\s*=\s*["\'][^"\']*["\']', '', xslt_str)
+    xslt_str = re.sub(r'\s+as\s*=\s*["\'][^"\']*["\']', '', xslt_str)
+    xslt_str = re.sub(r'\s+exclude-result-prefixes\s*=\s*["\']#all["\']', '', xslt_str)
+    xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
+    xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
+    xslt_str = re.sub(
+        r"format-number\(([^,()]+),([^,()]+),\s*['\"][^'\"]*['\"]\s*\)",
+        r"format-number(\1,\2)",
+        xslt_str,
+    )
+    xslt_str = re.sub(r'<xsl:sequence\b([^>]*)select=', r'<xsl:value-of\1select=', xslt_str)
+    xslt_str = re.sub(r'</xsl:sequence>', '</xsl:value-of>', xslt_str)
+    return xslt_str
+
 def fatura_html_sablonu(fatura, urunler):
     """Çıkarılmış fatura verilerinden resmi e-arşiv fatura düzeninde HTML üretir.
     Gömülü XSLT şablonu (genellikle XSLT 2.0) lxml ile derlenemediği zaman
@@ -220,21 +269,21 @@ def fatura_html_sablonu(fatura, urunler):
         s = s.replace(",", "X").replace(".", ",").replace("X", ".")
         return (("-" if d < 0 else "") + s + " TL")
 
-    firma = fatura.get('FİRMA İSMİ', '') or ''
-    vkn = fatura.get('VKN/TCKN', '') or ''
-    f_adres = fatura.get('FİRMA ADRES', '') or ''
-    f_sehir = fatura.get('FİRMA ŞEHİR', '') or ''
-    f_bolge = fatura.get('FİRMA BÖLGE', '') or ''
-    f_vd = fatura.get('FİRMA VD', '') or ''
-    f_no = fatura.get('F.NO', '') or ''
-    f_tarih = fatura.get('F.TARİH', '') or ''
-    uuid = fatura.get('FATURA_UUID', '') or ''
-    alici = fatura.get('ALICI İSMİ', '') or ''
-    alici_vkn = fatura.get('ALICI VKN/TCKN', '') or ''
-    alici_adres = fatura.get('ALICI ADRES', '') or ''
-    alici_sehir = fatura.get('ALICI ŞEHİR', '') or ''
-    alici_bolge = fatura.get('ALICI BÖLGE', '') or ''
-    alici_vd = fatura.get('ALICI VD', '') or ''
+    firma = html.escape(fatura.get('FİRMA İSMİ', '') or '')
+    vkn = html.escape(fatura.get('VKN/TCKN', '') or '')
+    f_adres = html.escape(fatura.get('FİRMA ADRES', '') or '')
+    f_sehir = html.escape(fatura.get('FİRMA ŞEHİR', '') or '')
+    f_bolge = html.escape(fatura.get('FİRMA BÖLGE', '') or '')
+    f_vd = html.escape(fatura.get('FİRMA VD', '') or '')
+    f_no = html.escape(fatura.get('F.NO', '') or '')
+    f_tarih = html.escape(fatura.get('F.TARİH', '') or '')
+    uuid = (fatura.get('FATURA_UUID', '') or '').strip()
+    alici = html.escape(fatura.get('ALICI İSMİ', '') or '')
+    alici_vkn = html.escape(fatura.get('ALICI VKN/TCKN', '') or '')
+    alici_adres = html.escape(fatura.get('ALICI ADRES', '') or '')
+    alici_sehir = html.escape(fatura.get('ALICI ŞEHİR', '') or '')
+    alici_bolge = html.escape(fatura.get('ALICI BÖLGE', '') or '')
+    alici_vd = html.escape(fatura.get('ALICI VD', '') or '')
 
     if uuid:
         dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={uuid}"
@@ -267,12 +316,12 @@ def fatura_html_sablonu(fatura, urunler):
         rows.append(
             "<tr>"
             f"<td class='c'>{idx}</td>"
-            f"<td>{u.get('Ürün Kodu','') or ''}</td>"
-            f"<td>{u.get('Ürün Adı','') or ''}</td>"
-            f"<td class='c'>{miktar_goster}</td>"
+            f"<td>{html.escape(str(u.get('Ürün Kodu','') or ''))}</td>"
+            f"<td>{html.escape(str(u.get('Ürün Adı','') or ''))}</td>"
+            f"<td class='c'>{html.escape(miktar_goster)}</td>"
             f"<td class='r'>{tl(fiyat)}</td>"
             f"<td class='r'>{tl(u.get('İskonto Tutarı', 0))}</td>"
-            f"<td class='c'>{u.get('KDV Oranı','') or ''}</td>"
+            f"<td class='c'>{html.escape(str(u.get('KDV Oranı','') or ''))}</td>"
             f"<td class='r'>{tl(u.get('KDV Tutarı', 0))}</td>"
             f"<td class='r'>—</td>"
             f"<td class='r'>{tl(u.get('KDV Hariç Tutar', 0))}</td>"
@@ -306,8 +355,8 @@ def fatura_html_sablonu(fatura, urunler):
         if t:
             kdv_satirlari.append("<tr><td class='nb'>KDV " + label + "</td><td class='nb r'>" + tl(m) + "</td><td class='nb r'>" + tl(t) + "</td></tr>")
 
-    firma_adres_satiri = " | ".join([x for x in [f_bolge, f_sehir] if x])
-    alici_adres_satiri = " | ".join([x for x in [alici_bolge, alici_sehir] if x])
+    firma_adres_satiri = html.escape(" | ".join([x for x in [f_bolge, f_sehir] if x]))
+    alici_adres_satiri = html.escape(" | ".join([x for x in [alici_bolge, alici_sehir] if x]))
 
     html = f"""<!DOCTYPE html>
 <html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
@@ -342,7 +391,7 @@ td.c,th.c{{text-align:center}}
 </td>
 <td class="w50" style="text-align:center">
   <div class="qr"><img src="{qr_url}" style="width:100px;height:100px" alt="QR Kod"/></div>
-  <div class="small">Doğrulama: {dogrulama_linki}</div>
+  <div class="small">Doğrulama: {html.escape(dogrulama_linki)}</div>
 </td>
 </tr></table>
 
@@ -428,44 +477,13 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         xslt_content = None
         for obj in tree.findall('.//cbc:EmbeddedDocumentBinaryObject', namespaces):
-            if not obj.text: continue
-            try:
-                decoded = base64.b64decode(obj.text.strip(), validate=False)
-                if decoded.startswith(b'PK\x03\x04'):
-                    mem_zip = io.BytesIO(decoded)
-                    if zipfile.is_zipfile(mem_zip):
-                        with zipfile.ZipFile(mem_zip) as z:
-                            for name in z.namelist():
-                                content = z.read(name)
-                                if b'<xsl:stylesheet' in content or b'<xsl:transform' in content:
-                                    xslt_content = content
-                                    break
-                elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
-                    xslt_content = decoded
-                if xslt_content: break
-            except Exception: pass
+            xslt_content = _xslt_icerigini_coz(obj.text)
+            if xslt_content: break
 
         if not xslt_content:
             for elem in tree.iter():
                 if elem.text and len(elem.text.strip()) > 100:
-                    metin = elem.text.strip()
-                    if '<xsl:stylesheet' in metin or '<xsl:transform' in metin:
-                        xslt_content = metin.encode('utf-8')
-                        break
-                    try:
-                        decoded = base64.b64decode(metin, validate=False)
-                        if decoded.startswith(b'PK\x03\x04'):
-                            mem_zip = io.BytesIO(decoded)
-                            if zipfile.is_zipfile(mem_zip):
-                                with zipfile.ZipFile(mem_zip) as z:
-                                    for name in z.namelist():
-                                        content = z.read(name)
-                                        if b'<xsl:stylesheet' in content or b'<xsl:transform' in content:
-                                            xslt_content = content
-                                            break
-                        elif b'<xsl:stylesheet' in decoded or b'<xsl:transform' in decoded:
-                            xslt_content = decoded
-                    except Exception: pass
+                    xslt_content = _xslt_icerigini_coz(elem.text)
                     if xslt_content: break
 
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
@@ -476,20 +494,15 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             with open(fallback_xslt_path, 'rb') as f_sablon:
                 xslt_content = f_sablon.read()
 
-        if not xslt_content: return False, "Şablon bulunamadı."
-
         transform = None
-        xslt_parser = etree.XMLParser(recover=True, no_network=True)
+        xslt_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
         def _seq_to_or(m):
             lhs = m.group(1)
             items = [x.strip() for x in m.group(2).split(',')]
             return "(" + " or ".join(f"{lhs}={item}" for item in items) + ")"
 
         def sablon_derle(content_bytes):
-            xslt_str = content_bytes.decode('utf-8', errors='ignore')
-            xslt_str = re.sub(r'<\?xml.*\?>', '', xslt_str)
-            xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
-            xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', '', xslt_str, flags=re.IGNORECASE)
+            xslt_str = _xslt_10_uyumla(content_bytes.decode('utf-8', errors='ignore'))
             xslt_str = re.sub(
                 r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
                 _seq_to_or,
@@ -514,7 +527,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 html_str = str(transform(tree))
             except Exception:
                 html_str = None
-        if html_str is None:
+        if not html_str or not html_str.strip():
             # Gömülü/XSLT şablonu derlenemedi veya çalıştırılamadı (ör. XSLT 2.0 resmi şablon)
             # veya şablon dosyası yok: verilerden doğrudan resmi fatura düzeninde HTML üret.
             if fatura_verisi is None or urunler is None:
