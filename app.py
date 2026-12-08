@@ -185,7 +185,6 @@ def verileri_cikar(xml_path):
         bedel = matrah1 + matrah10 + matrah20
         kdv_toplam = kdv1 + kdv10 + kdv20
 
-        # Notları da çek (BIM faturalarında çok işe yarar)
         notlar_listesi = []
         for note in tree.findall(".//cbc:Note", namespaces=namespaces):
             if note.text and note.text.strip():
@@ -249,7 +248,7 @@ def verileri_cikar(xml_path):
             })
 
         return fatura_dict, urun_listesi
-    except Exception as e:
+    except Exception:
         return None, []
 
 def _xslt_icerigini_coz(raw_text, kaynak_adi="XML"):
@@ -388,7 +387,6 @@ def fatura_html_sablonu(fatura, urunler):
     firma_adres_satiri = html.escape(" | ".join(x for x in [f_bolge, f_sehir] if x))
     alici_adres_satiri = html.escape(" | ".join(x for x in [alici_bolge, alici_sehir] if x))
 
-    # Notlar
     not_html = ""
     notlar = fatura.get("NOTLAR") or []
     if notlar:
@@ -516,6 +514,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         xslt_content = None
         xslt_kaynagi = None
 
+        # Gömülü XSLT (BIM değilse)
         if not is_bim:
             for idx_obj, obj in enumerate(tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1):
                 xslt_content, coz_not = _xslt_icerigini_coz(obj.text, f"Embedded#{idx_obj}")
@@ -536,12 +535,14 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         else:
             notlar.append(f"[{dosya_adi}] BIM → gömülü XSLT atlandı (XSLT 2.0 + JS uyumsuz).")
 
+        # bim_sablon.xslt (BIM için öncelikli)
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
             with open(bim_xslt_path, "rb") as f_bim:
                 xslt_content = f_bim.read()
-                xslt_kaynagi = f"bim_sablon.xslt"
+                xslt_kaynagi = "bim_sablon.xslt"
                 notlar.append(f"[{dosya_adi}] bim_sablon.xslt yüklendi.")
 
+        # Genel yedek sablon.xslt
         if not xslt_content and fallback_xslt_path and os.path.exists(fallback_xslt_path):
             with open(fallback_xslt_path, "rb") as f_sablon:
                 xslt_content = f_sablon.read()
@@ -557,16 +558,22 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         def sablon_derle(content_bytes):
             xslt_str = _xslt_10_uyumla(content_bytes.decode("utf-8", errors="ignore"))
-            xslt_str = re.sub(r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)", _seq_to_or, xslt_str)
+            xslt_str = re.sub(
+                r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
+                _seq_to_or,
+                xslt_str,
+            )
             xslt_root = etree.fromstring(xslt_str.encode("utf-8"), parser=xslt_parser)
             return etree.XSLT(xslt_root)
 
-        if xslt_content and not is_bim:
+        # Artık BIM olsa bile xslt_content varsa derle
+        if xslt_content:
             try:
                 transform = sablon_derle(xslt_content)
                 notlar.append(f"[{dosya_adi}] XSLT derlendi: {xslt_kaynagi}")
             except Exception as exc:
                 notlar.append(f"[{dosya_adi}] XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
+                transform = None
 
         html_str = None
         if transform is not None:
@@ -579,12 +586,13 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                     notlar.append(f"[{dosya_adi}] XSLT çıktısı yapısal HTML değil → yedek şablona geçiliyor.")
                     html_str = None
                 else:
-                    notlar.append(f"[{dosya_adi}] XSLT başarılı HTML üretti.")
+                    notlar.append(f"[{dosya_adi}] XSLT başarılı HTML üretti ({xslt_kaynagi}).")
             except Exception as exc:
                 notlar.append(f"[{dosya_adi}] XSLT Çalıştırma Hatası: {exc}")
                 html_str = None
 
-        if not html_str or is_bim:
+        # Sadece transform başarısızsa veya kalitesizse yedek HTML
+        if not html_str:
             if fatura_verisi is None or urunler is None:
                 fatura_verisi, urunler = verileri_cikar(xml_path)
             if not fatura_verisi:
