@@ -546,7 +546,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 xslt_kaynagi = "sablon.xslt"
 
         transform = None
-        xslt_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
+        strict_xslt_parser = etree.XMLParser(recover=False, no_network=True, resolve_entities=False)
 
         def _seq_to_or(m):
             lhs = m.group(1)
@@ -560,13 +560,10 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 _seq_to_or,
                 xslt_str,
             )
-            xslt_root = etree.fromstring(xslt_str.encode("utf-8"), parser=xslt_parser)
+            xslt_root = etree.fromstring(xslt_str.encode("utf-8"), parser=strict_xslt_parser)
             root_local = etree.QName(xslt_root).localname if isinstance(xslt_root.tag, str) else ""
             if root_local not in ("stylesheet", "transform"):
                 raise ValueError(f"Geçersiz XSLT kök etiketi: <{xslt_root.tag}>")
-            for child in xslt_root:
-                if isinstance(child.tag, str) and child.nsmap.get(etree.QName(child).prefix) is None and etree.QName(child).namespace is None:
-                    raise ValueError(f"Üst seviyede isim uzaysız <{etree.QName(child).localname}> düğümü bulundu")
             return etree.XSLT(xslt_root)
 
         if xslt_content:
