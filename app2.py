@@ -38,7 +38,6 @@ def islem_kilidini_al():
 
 ISLEM_KILIDI = islem_kilidini_al()
 
-# --- LİNUX İÇİN PDF MOTORUNU TEMP KLASÖRÜNE KURMA ---
 @st.cache_resource
 def motoru_indir():
     if not os.path.exists(WK_PATH):
@@ -158,7 +157,6 @@ def verileri_cikar(xml_path):
         f_no = tree.findtext(".//cbc:ID", namespaces=namespaces, default="")
         fatura_uuid = tree.findtext(".//cbc:UUID", namespaces=namespaces, default="").strip()
 
-        # Satıcı (Gönderen) Firma Bilgisini Çekme
         firma_ismi = tree.findtext(
             ".//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name",
             namespaces=namespaces,
@@ -204,7 +202,6 @@ def verileri_cikar(xml_path):
             default="",
         ).strip()
 
-        # Alıcı (Müşteri) Bilgisi
         alici_ismi = tree.findtext(
             ".//cac:AccountingCustomerParty/cac:Party/cac:PartyName/cbc:Name",
             namespaces=namespaces,
@@ -276,7 +273,6 @@ def verileri_cikar(xml_path):
         bedel = matrah1 + matrah10 + matrah20
         kdv_toplam = kdv1 + kdv10 + kdv20
 
-        # Fatura Özeti
         fatura_dict = {
             "F.TARİH": f_tarih,
             "F.NO": f_no,
@@ -304,7 +300,6 @@ def verileri_cikar(xml_path):
             "KDV20": round(kdv20, 2),
         }
 
-        # Ürün (Kalem) Listesi
         urun_listesi = []
         for line in tree.findall(".//cac:InvoiceLine", namespaces=namespaces):
             urun_kodu = line.findtext(
@@ -371,7 +366,7 @@ def verileri_cikar(xml_path):
         return None, []
 
 # ==========================================
-# ŞABLON YARDIMCILARI (XSLT & HTML YEDEK)  — şablonu düzgün fatura'dan
+# ŞABLON YARDIMCILARI (şablonu düzgün fatura)
 # ==========================================
 def _xslt_icerigini_coz(raw_text, kaynak_adi="XML"):
     if not raw_text:
@@ -431,15 +426,25 @@ def _xslt_10_uyumla(xslt_str):
     )
     xslt_str = re.sub(r"<xsl:sequence\b([^>]*)select=", r"<xsl:value-of\1select=", xslt_str)
     xslt_str = re.sub(r"</xsl:sequence>", "</xsl:value-of>", xslt_str)
-    # Geçersiz '/.cac:' vb. XPath yazımlarını düzelt
     xslt_str = re.sub(r"/\.(cac|cbc|ext|ds|xades|ubl)\b", r"\1", xslt_str)
     return xslt_str
 
+def _html_yapisi_iyi_mi(html_str: str) -> bool:
+    if not html_str:
+        return False
+    s = html_str.strip()
+    if len(s) < 80:
+        return False
+    lower = s.lower()
+    if lower.count("<") < 12:
+        return False
+    if any(x in lower for x in ("<table", "<div", "<html", "<body", "<tr", "<td")):
+        if "<?xml" in lower[:300] or "ubl:invoice" in lower[:800]:
+            return False
+        return True
+    return False
+
 def fatura_html_sablonu(fatura, urunler):
-    """Çıkarılmış fatura verilerinden resmi e-arşiv fatura düzeninde HTML üretir.
-    Gömülü XSLT şablonu (genellikle XSLT 2.0) lxml ile derlenemediği zaman
-    kullanılan yedek rendererdır.
-    """
     def tl(x):
         try:
             d = float(x or 0)
@@ -681,32 +686,38 @@ def xml_to_pdf(
         xslt_content = None
         xslt_kaynagi = None
 
-        for idx_obj, obj in enumerate(
-            tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1
-        ):
-            xslt_content, coz_not = _xslt_icerigini_coz(
-                obj.text, f"EmbeddedDocumentBinaryObject#{idx_obj}"
-            )
-            if xslt_content:
-                xslt_kaynagi = coz_not
-                break
-            if coz_not:
-                notlar.append(f"XSLT Uyarı: {coz_not}")
+        # BIM faturalarında gömülü XSLT (2.0 + JS) genellikle bozuk HTML üretir → atla
+        if not is_bim:
+            for idx_obj, obj in enumerate(
+                tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1
+            ):
+                xslt_content, coz_not = _xslt_icerigini_coz(
+                    obj.text, f"EmbeddedDocumentBinaryObject#{idx_obj}"
+                )
+                if xslt_content:
+                    xslt_kaynagi = coz_not
+                    break
+                if coz_not:
+                    notlar.append(f"XSLT Uyarı: {coz_not}")
 
-        if not xslt_content:
-            for elem in tree.iter():
-                if elem.text and len(elem.text.strip()) > 100:
-                    tag_adi = (
-                        etree.QName(elem).localname if type(elem.tag) == str else "elem"
-                    )
-                    xslt_content, coz_not = _xslt_icerigini_coz(
-                        elem.text, f"Düğüm <{tag_adi}>"
-                    )
-                    if xslt_content:
-                        xslt_kaynagi = coz_not
-                        break
-                    if coz_not:
-                        notlar.append(f"XSLT Uyarı: {coz_not}")
+            if not xslt_content:
+                for elem in tree.iter():
+                    if elem.text and len(elem.text.strip()) > 100:
+                        tag_adi = (
+                            etree.QName(elem).localname if type(elem.tag) == str else "elem"
+                        )
+                        xslt_content, coz_not = _xslt_icerigini_coz(
+                            elem.text, f"Düğüm <{tag_adi}>"
+                        )
+                        if xslt_content:
+                            xslt_kaynagi = coz_not
+                            break
+                        if coz_not:
+                            notlar.append(f"XSLT Uyarı: {coz_not}")
+        else:
+            notlar.append(
+                "BIM faturası tespit edildi; gömülü XSLT atlandı (XSLT 2.0/JS uyumsuzluğu)."
+            )
 
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
             with open(bim_xslt_path, "rb") as f_bim:
@@ -736,23 +747,23 @@ def xml_to_pdf(
             xslt_root = etree.fromstring(xslt_str.encode("utf-8"), parser=xslt_parser)
             return etree.XSLT(xslt_root)
 
-        if xslt_content:
+        if xslt_content and not is_bim:
             try:
                 transform = sablon_derle(xslt_content)
             except Exception as exc:
                 notlar.append(f"XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
-        else:
-            notlar.append(
-                "XSLT Uyarı: XML içinde gömülü XSLT veya harici sablon.xslt bulunamadı."
-            )
+        elif xslt_content and is_bim:
+            # BIM XSLT denenebilir ama kalite kontrolü ile yedeklenecek
+            try:
+                transform = sablon_derle(xslt_content)
+            except Exception as exc:
+                notlar.append(f"BIM XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
 
-        if transform is None and fallback_xslt_path and os.path.exists(fallback_xslt_path):
+        if transform is None and fallback_xslt_path and os.path.exists(fallback_xslt_path) and not is_bim:
             try:
                 with open(fallback_xslt_path, "rb") as f_sablon:
                     transform = sablon_derle(f_sablon.read())
-                notlar.append(
-                    f"XSLT Bilgi: Yedek sablon.xslt derlendi ({fallback_xslt_path})."
-                )
+                notlar.append(f"XSLT Bilgi: Yedek sablon.xslt derlendi ({fallback_xslt_path}).")
             except Exception as exc:
                 notlar.append(f"Yedek sablon.xslt Derleme Hatası: {exc}")
 
@@ -765,17 +776,28 @@ def xml_to_pdf(
                         f"XSLT Çalıştırma Uyarısı [{xslt_kaynagi}]: Dönüşüm boş HTML üretti."
                     )
                     html_str = None
+                elif not _html_yapisi_iyi_mi(html_str):
+                    notlar.append(
+                        f"XSLT Çalıştırma Uyarısı [{xslt_kaynagi}]: Çıktı yapısal HTML değil. "
+                        "Yedek şablona geçiliyor."
+                    )
+                    html_str = None
             except Exception as exc:
                 notlar.append(f"XSLT Çalıştırma Hatası [{xslt_kaynagi}]: {exc}")
                 html_str = None
 
-        if not html_str:
+        # BIM veya kalitesiz çıktı → her zaman temiz HTML şablonu
+        if not html_str or is_bim:
             if fatura_verisi is None or urunler is None:
                 fatura_verisi, urunler = verileri_cikar(xml_path)
             if not fatura_verisi:
                 return False, " | ".join(notlar) + " | Fatura verisi çıkarılamadı."
             html_str = fatura_html_sablonu(fatura_verisi, urunler)
-            notlar.append("Yedek HTML Şablonu (fatura_html_sablonu) kullanıldı.")
+            notlar.append(
+                "Yedek HTML Şablonu (fatura_html_sablonu) kullanıldı"
+                + (" [BIM faturası]" if is_bim else "")
+                + "."
+            )
 
         def resim_indirici(match):
             full_tag = match.group(0)
@@ -790,7 +812,6 @@ def xml_to_pdf(
                         dogrulama_linki = html.unescape(
                             urllib.parse.unquote(resim_url.split("data=", 1)[-1])
                         )
-
                     safe_data = urllib.parse.quote(dogrulama_linki)
                     hedef_url = (
                         f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={safe_data}"
@@ -860,7 +881,7 @@ def xml_to_pdf(
                     raise e
         except Exception as pdf_exc:
             notlar.append(f"PDF Motoru Hatası (ilk deneme): {pdf_exc}")
-            if fallback_xslt_path and os.path.exists(fallback_xslt_path):
+            if fallback_xslt_path and os.path.exists(fallback_xslt_path) and not is_bim:
                 try:
                     with open(fallback_xslt_path, "rb") as f_sablon:
                         transform_yedek = sablon_derle(f_sablon.read())
@@ -1107,7 +1128,6 @@ if oto_tetikle:
                                 "otomatik indirilmedi; aşağıdaki **1. Birleştirilmiş PDF İndir** butonundan indirebilirsiniz."
                             )
 
-                        # BUTON 1: PDF
                         with col1:
                             st.download_button(
                                 label="📄 1. Birleştirilmiş PDF İndir",
@@ -1120,7 +1140,6 @@ if oto_tetikle:
                         if fatura_listesi:
                             df_fatura = pd.DataFrame(fatura_listesi)
 
-                            # BUTON 2: LUCA CSV
                             luca_cols = [
                                 "F.TARİH",
                                 "F.NO",
@@ -1148,7 +1167,6 @@ if oto_tetikle:
                                     use_container_width=True,
                                 )
 
-                            # BUTON 3: FATURA EXCEL
                             io_fatura = io.BytesIO()
                             df_fatura.to_excel(
                                 io_fatura,
@@ -1166,7 +1184,6 @@ if oto_tetikle:
                                     use_container_width=True,
                                 )
 
-                            # BUTON 4: ÜRÜN EXCEL
                             if urun_listesi:
                                 df_urun = pd.DataFrame(urun_listesi)
                                 io_urun = io.BytesIO()
