@@ -24,7 +24,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMP_DIR = tempfile.gettempdir()
 WK_DIR = os.path.join(TEMP_DIR, "wkhtmltox")
 WK_PATH = os.path.join(WK_DIR, "bin", "wkhtmltopdf")
-MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024  # 15 MB üstünde tarayıcıyı yormamak için butondan indir
+MAX_AUTO_DOWNLOAD_BYTES = 15 * 1024 * 1024
 
 TUM_SUNUCULAR = [
     ("fatura-2", "Sunucu 1", "https://fatura-2.streamlit.app"),
@@ -64,13 +64,11 @@ st.set_page_config(page_title="E-Fatura Akıllı Asistan", page_icon="📄", lay
 def aktif_sunucu_anahtari() -> str:
     try:
         headers = getattr(st.context, "headers", None) or {}
-        birlesik = " ".join(
-            [
-                str(headers.get("Host") or headers.get("host") or ""),
-                str(headers.get("Origin") or headers.get("origin") or ""),
-                str(headers.get("Referer") or headers.get("referer") or ""),
-            ]
-        ).lower()
+        birlesik = " ".join([
+            str(headers.get("Host") or headers.get("host") or ""),
+            str(headers.get("Origin") or headers.get("origin") or ""),
+            str(headers.get("Referer") or headers.get("referer") or ""),
+        ]).lower()
         for anahtar, _, _ in TUM_SUNUCULAR:
             if anahtar in birlesik:
                 return anahtar
@@ -82,9 +80,6 @@ def alternatif_sunucu_bilgisi():
     aktif = aktif_sunucu_anahtari()
     return [(ad, url) for anahtar, ad, url in TUM_SUNUCULAR if anahtar != aktif]
 
-# ==========================================
-# YARDIMCI FONKSİYONLAR
-# ==========================================
 def tum_arsivleri_ac(klasor_yolu):
     bulundu = True
     while bulundu:
@@ -92,21 +87,19 @@ def tum_arsivleri_ac(klasor_yolu):
         for root_dir, dirs, files in os.walk(klasor_yolu):
             for file in files:
                 dosya_yolu = os.path.join(root_dir, file)
-                if file.lower().endswith(".zip"):
-                    if zipfile.is_zipfile(dosya_yolu):
-                        try:
-                            with zipfile.ZipFile(dosya_yolu, "r") as zip_ref:
-                                zip_ref.extractall(root_dir)
-                            os.remove(dosya_yolu)
-                            bulundu = True
-                        except Exception:
-                            pass
+                if file.lower().endswith(".zip") and zipfile.is_zipfile(dosya_yolu):
+                    try:
+                        with zipfile.ZipFile(dosya_yolu, "r") as zip_ref:
+                            zip_ref.extractall(root_dir)
+                        os.remove(dosya_yolu)
+                        bulundu = True
+                    except Exception:
+                        pass
 
 def faturanin_tarihini_bul(xml_path):
     try:
         with open(xml_path, "rb") as f:
             raw = f.read()
-
         if raw.startswith(b"\xef\xbb\xbf"):
             icerik = raw[3:].decode("utf-8", errors="ignore")
         elif raw.startswith(b"\xff\xfe"):
@@ -116,20 +109,13 @@ def faturanin_tarihini_bul(xml_path):
         else:
             icerik = raw.decode("utf-8", errors="ignore")
 
-        tarih_match = re.search(
-            r"<(?:[\w.-]+:)?IssueDate\b[^>]*>([^<]+)</(?:[\w.-]+:)?IssueDate>", icerik
-        )
-        saat_match = re.search(
-            r"<(?:[\w.-]+:)?IssueTime\b[^>]*>([^<]+)</(?:[\w.-]+:)?IssueTime>", icerik
-        )
-
+        tarih_match = re.search(r"<(?:[\w.-]+:)?IssueDate\b[^>]*>([^<]+)</(?:[\w.-]+:)?IssueDate>", icerik)
+        saat_match = re.search(r"<(?:[\w.-]+:)?IssueTime\b[^>]*>([^<]+)</(?:[\w.-]+:)?IssueTime>", icerik)
         tarih = tarih_match.group(1).strip() if tarih_match else "9999-99-99"
         saat = saat_match.group(1).strip() if saat_match else "00:00:00"
-
         if re.match(r"^\d{2}[./-]\d{2}[./-]\d{4}$", tarih):
             p = re.split(r"[./-]", tarih)
             tarih = f"{p[2]}-{p[1]}-{p[0]}"
-
         return f"{tarih} {saat}"
     except Exception:
         return "9999-99-99 00:00:00"
@@ -157,109 +143,35 @@ def verileri_cikar(xml_path):
         f_no = tree.findtext(".//cbc:ID", namespaces=namespaces, default="")
         fatura_uuid = tree.findtext(".//cbc:UUID", namespaces=namespaces, default="").strip()
 
-        firma_ismi = tree.findtext(
-            ".//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name",
-            namespaces=namespaces,
-            default="",
-        ).strip()
+        firma_ismi = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name", namespaces=namespaces, default="").strip()
         if not firma_ismi:
-            first = tree.findtext(
-                ".//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FirstName",
-                namespaces=namespaces,
-                default="",
-            ).strip()
-            last = tree.findtext(
-                ".//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FamilyName",
-                namespaces=namespaces,
-                default="",
-            ).strip()
+            first = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FirstName", namespaces=namespaces, default="").strip()
+            last = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:Person/cbc:FamilyName", namespaces=namespaces, default="").strip()
             firma_ismi = f"{first} {last}".strip()
 
-        firma_adres = tree.findtext(
-            ".//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:StreetName",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        firma_sehir = tree.findtext(
-            ".//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:CityName",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        firma_bolge = tree.findtext(
-            ".//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:CitySubdivisionName",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        firma_vd = tree.findtext(
-            ".//cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cac:TaxScheme/cbc:Name",
-            namespaces=namespaces,
-            default="",
-        ).strip()
+        firma_adres = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:StreetName", namespaces=namespaces, default="").strip()
+        firma_sehir = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:CityName", namespaces=namespaces, default="").strip()
+        firma_bolge = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:CitySubdivisionName", namespaces=namespaces, default="").strip()
+        firma_vd = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cac:TaxScheme/cbc:Name", namespaces=namespaces, default="").strip()
+        vkn_tckn = tree.findtext(".//cac:AccountingSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID", namespaces=namespaces, default="").strip()
 
-        vkn_tckn = tree.findtext(
-            ".//cac:AccountingSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID",
-            namespaces=namespaces,
-            default="",
-        ).strip()
+        alici_ismi = tree.findtext(".//cac:AccountingCustomerParty/cac:Party/cac:PartyName/cbc:Name", namespaces=namespaces, default="").strip()
+        alici_vkn = tree.findtext(".//cac:AccountingCustomerParty/cac:Party/cac:PartyIdentification/cbc:ID", namespaces=namespaces, default="").strip()
+        alici_adres = tree.findtext(".//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:StreetName", namespaces=namespaces, default="").strip()
+        alici_sehir = tree.findtext(".//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CityName", namespaces=namespaces, default="").strip()
+        alici_bolge = tree.findtext(".//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CitySubdivisionName", namespaces=namespaces, default="").strip()
+        alici_vd = tree.findtext(".//cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cac:TaxScheme/cbc:Name", namespaces=namespaces, default="").strip()
 
-        alici_ismi = tree.findtext(
-            ".//cac:AccountingCustomerParty/cac:Party/cac:PartyName/cbc:Name",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        alici_vkn = tree.findtext(
-            ".//cac:AccountingCustomerParty/cac:Party/cac:PartyIdentification/cbc:ID",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        alici_adres = tree.findtext(
-            ".//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:StreetName",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        alici_sehir = tree.findtext(
-            ".//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CityName",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        alici_bolge = tree.findtext(
-            ".//cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CitySubdivisionName",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        alici_vd = tree.findtext(
-            ".//cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cac:TaxScheme/cbc:Name",
-            namespaces=namespaces,
-            default="",
-        ).strip()
-        toplam = float(
-            tree.findtext(
-                ".//cac:LegalMonetaryTotal/cbc:PayableAmount",
-                namespaces=namespaces,
-                default="0",
-            )
-        )
+        toplam = float(tree.findtext(".//cac:LegalMonetaryTotal/cbc:PayableAmount", namespaces=namespaces, default="0"))
 
         matrah1 = matrah10 = matrah20 = 0.0
         kdv1 = kdv10 = kdv20 = 0.0
-
         for tax_subtotal in tree.findall("./cac:TaxTotal/cac:TaxSubtotal", namespaces=namespaces):
-            tax_code = tax_subtotal.findtext(
-                ".//cac:TaxScheme/cbc:TaxTypeCode", namespaces=namespaces, default=""
-            )
+            tax_code = tax_subtotal.findtext(".//cac:TaxScheme/cbc:TaxTypeCode", namespaces=namespaces, default="")
             if tax_code == "0015":
-                percent = float(
-                    tax_subtotal.findtext("cbc:Percent", namespaces=namespaces, default="0")
-                )
-                taxable = float(
-                    tax_subtotal.findtext(
-                        "cbc:TaxableAmount", namespaces=namespaces, default="0"
-                    )
-                )
-                tax = float(
-                    tax_subtotal.findtext("cbc:TaxAmount", namespaces=namespaces, default="0")
-                )
-
+                percent = float(tax_subtotal.findtext("cbc:Percent", namespaces=namespaces, default="0"))
+                taxable = float(tax_subtotal.findtext("cbc:TaxableAmount", namespaces=namespaces, default="0"))
+                tax = float(tax_subtotal.findtext("cbc:TaxAmount", namespaces=namespaces, default="0"))
                 if percent == 1.0:
                     matrah1 += taxable
                     kdv1 += tax
@@ -272,6 +184,12 @@ def verileri_cikar(xml_path):
 
         bedel = matrah1 + matrah10 + matrah20
         kdv_toplam = kdv1 + kdv10 + kdv20
+
+        # Notları da çek (BIM faturalarında çok işe yarar)
+        notlar_listesi = []
+        for note in tree.findall(".//cbc:Note", namespaces=namespaces):
+            if note.text and note.text.strip():
+                notlar_listesi.append(note.text.strip())
 
         fatura_dict = {
             "F.TARİH": f_tarih,
@@ -298,76 +216,42 @@ def verileri_cikar(xml_path):
             "KDV10": round(kdv10, 2),
             "MATRAH20": round(matrah20, 2),
             "KDV20": round(kdv20, 2),
+            "NOTLAR": notlar_listesi,
         }
 
         urun_listesi = []
         for line in tree.findall(".//cac:InvoiceLine", namespaces=namespaces):
-            urun_kodu = line.findtext(
-                ".//cac:Item/cac:SellersItemIdentification/cbc:ID",
-                namespaces=namespaces,
-                default="",
-            ).strip()
-            urun_adi = line.findtext(
-                ".//cac:Item/cbc:Name", namespaces=namespaces, default=""
-            ).strip()
-            miktar = float(
-                line.findtext(".//cbc:InvoicedQuantity", namespaces=namespaces, default="0")
-            )
-            birim_fiyat = float(
-                line.findtext(".//cac:Price/cbc:PriceAmount", namespaces=namespaces, default="0")
-            )
-            iskonto = float(
-                line.findtext(
-                    ".//cac:AllowanceCharge/cbc:Amount", namespaces=namespaces, default="0"
-                )
-            )
-            kdv_orani = float(
-                line.findtext(
-                    ".//cac:TaxTotal/cac:TaxSubtotal/cbc:Percent",
-                    namespaces=namespaces,
-                    default="0",
-                )
-            )
-            kdv_tutari = float(
-                line.findtext(
-                    ".//cac:TaxTotal/cac:TaxSubtotal/cbc:TaxAmount",
-                    namespaces=namespaces,
-                    default="0",
-                )
-            )
+            urun_kodu = line.findtext(".//cac:Item/cac:SellersItemIdentification/cbc:ID", namespaces=namespaces, default="").strip()
+            urun_adi = line.findtext(".//cac:Item/cbc:Name", namespaces=namespaces, default="").strip()
+            miktar = float(line.findtext(".//cbc:InvoicedQuantity", namespaces=namespaces, default="0"))
+            birim_fiyat = float(line.findtext(".//cac:Price/cbc:PriceAmount", namespaces=namespaces, default="0"))
+            iskonto = float(line.findtext(".//cac:AllowanceCharge/cbc:Amount", namespaces=namespaces, default="0"))
+            kdv_orani = float(line.findtext(".//cac:TaxTotal/cac:TaxSubtotal/cbc:Percent", namespaces=namespaces, default="0"))
+            kdv_tutari = float(line.findtext(".//cac:TaxTotal/cac:TaxSubtotal/cbc:TaxAmount", namespaces=namespaces, default="0"))
             miktar_node = line.find(".//cbc:InvoicedQuantity", namespaces=namespaces)
             birim = (miktar_node.get("unitCode") or "").strip() if miktar_node is not None else ""
-            tutar = float(
-                line.findtext(
-                    ".//cbc:LineExtensionAmount", namespaces=namespaces, default="0"
-                )
-            )
+            tutar = float(line.findtext(".//cbc:LineExtensionAmount", namespaces=namespaces, default="0"))
 
-            urun_listesi.append(
-                {
-                    "Fatura Tarihi": f_tarih,
-                    "Fatura No": f_no,
-                    "Satıcı VKN/TCKN": vkn_tckn,
-                    "Satıcı Firma": firma_ismi,
-                    "Ürün Kodu": urun_kodu,
-                    "Ürün Adı": urun_adi,
-                    "Miktar": round(miktar, 2),
-                    "Birim Fiyat": round(birim_fiyat, 4),
-                    "İskonto Tutarı": round(iskonto, 2),
-                    "KDV Oranı": f"%{int(kdv_orani)}",
-                    "KDV Tutarı": round(kdv_tutari, 2),
-                    "Birim": birim,
-                    "KDV Hariç Tutar": round(tutar, 2),
-                }
-            )
+            urun_listesi.append({
+                "Fatura Tarihi": f_tarih,
+                "Fatura No": f_no,
+                "Satıcı VKN/TCKN": vkn_tckn,
+                "Satıcı Firma": firma_ismi,
+                "Ürün Kodu": urun_kodu,
+                "Ürün Adı": urun_adi,
+                "Miktar": round(miktar, 2),
+                "Birim Fiyat": round(birim_fiyat, 4),
+                "İskonto Tutarı": round(iskonto, 2),
+                "KDV Oranı": f"%{int(kdv_orani)}",
+                "KDV Tutarı": round(kdv_tutari, 2),
+                "Birim": birim,
+                "KDV Hariç Tutar": round(tutar, 2),
+            })
 
         return fatura_dict, urun_listesi
-    except Exception:
+    except Exception as e:
         return None, []
 
-# ==========================================
-# ŞABLON YARDIMCILARI
-# ==========================================
 def _xslt_icerigini_coz(raw_text, kaynak_adi="XML"):
     if not raw_text:
         return None, None
@@ -395,35 +279,15 @@ def _xslt_icerigini_coz(raw_text, kaynak_adi="XML"):
 def _xslt_10_uyumla(xslt_str):
     xslt_str = xslt_str.lstrip("\ufeff")
     xslt_str = re.sub(r"<\?xml.*?\?>", "", xslt_str)
-    xslt_str = re.sub(
-        r'(<xsl:(?:stylesheet|transform)[^>]*?)\bversion\s*=\s*["\']2\.0["\']',
-        r'\1version="1.0"',
-        xslt_str,
-    )
+    xslt_str = re.sub(r'(<xsl:(?:stylesheet|transform)[^>]*?)\bversion\s*=\s*["\']2\.0["\']', r'\1version="1.0"', xslt_str)
     xslt_str = re.sub(r'\s+xpath-default-namespace\s*=\s*["\'][^"\']*["\']', "", xslt_str)
     xslt_str = re.sub(r'\s+as\s*=\s*["\'][^"\']*["\']', "", xslt_str)
     xslt_str = re.sub(r'\s+exclude-result-prefixes\s*=\s*["\']#all["\']', "", xslt_str)
     xslt_str = re.sub(r'\s+use-character-maps\s*=\s*["\'][^"\']*["\']', "", xslt_str)
-    xslt_str = re.sub(
-        r"<xsl:character-map\b[^>]*>.*?</xsl:character-map>", "", xslt_str, flags=re.DOTALL
-    )
-    xslt_str = re.sub(
-        r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>',
-        "",
-        xslt_str,
-        flags=re.IGNORECASE,
-    )
-    xslt_str = re.sub(
-        r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>',
-        "",
-        xslt_str,
-        flags=re.IGNORECASE,
-    )
-    xslt_str = re.sub(
-        r"format-number\(([^,()]+),([^,()]+),\s*['\"][^'\"]*['\"]\s*\)",
-        r"format-number(\1,\2)",
-        xslt_str,
-    )
+    xslt_str = re.sub(r"<xsl:character-map\b[^>]*>.*?</xsl:character-map>", "", xslt_str, flags=re.DOTALL)
+    xslt_str = re.sub(r'<xsl:import[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', "", xslt_str, flags=re.IGNORECASE)
+    xslt_str = re.sub(r'<xsl:include[^>]+href=["\']https?://[^"\']+["\'][^>]*?/?>', "", xslt_str, flags=re.IGNORECASE)
+    xslt_str = re.sub(r"format-number\(([^,()]+),([^,()]+),\s*['\"][^'\"]*['\"]\s*\)", r"format-number(\1,\2)", xslt_str)
     xslt_str = re.sub(r"<xsl:sequence\b([^>]*)select=", r"<xsl:value-of\1select=", xslt_str)
     xslt_str = re.sub(r"</xsl:sequence>", "</xsl:value-of>", xslt_str)
     xslt_str = re.sub(r"/\.(cac|cbc|ext|ds|xades|ubl)\b", r"\1", xslt_str)
@@ -450,8 +314,7 @@ def fatura_html_sablonu(fatura, urunler):
             d = float(x or 0)
         except Exception:
             d = 0.0
-        s = f"{abs(d):,.2f}"
-        s = s.replace(",", "X").replace(".", ",").replace("X", ".")
+        s = f"{abs(d):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         return (("-" if d < 0 else "") + s + " TL")
 
     firma = html.escape(fatura.get("FİRMA İSMİ", "") or "")
@@ -470,12 +333,8 @@ def fatura_html_sablonu(fatura, urunler):
     alici_bolge = html.escape(fatura.get("ALICI BÖLGE", "") or "")
     alici_vd = html.escape(fatura.get("ALICI VD", "") or "")
 
-    if uuid:
-        dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={uuid}"
-    else:
-        dogrulama_linki = ""
-    safe_data = urllib.parse.quote(dogrulama_linki, safe="")
-    qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={safe_data}"
+    dogrulama_linki = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={uuid}" if uuid else ""
+    qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=120x120&data={urllib.parse.quote(dogrulama_linki, safe='')}"
 
     rows = []
     idx = 0
@@ -488,8 +347,7 @@ def fatura_html_sablonu(fatura, urunler):
             fiyat = float(u.get("Birim Fiyat", 0) or 0)
             gross += miktar * fiyat
         except Exception:
-            miktar = 0.0
-            fiyat = 0.0
+            miktar = fiyat = 0.0
         try:
             total_iskonto += float(u.get("İskonto Tutarı", 0) or 0)
         except Exception:
@@ -497,9 +355,9 @@ def fatura_html_sablonu(fatura, urunler):
         miktar_goster = f"{miktar:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         birim = u.get("Birim", "") or ""
         if birim:
-            miktar_goster = miktar_goster + " " + birim
+            miktar_goster += " " + birim
         rows.append(
-            "<tr>"
+            f"<tr>"
             f"<td class='c'>{idx}</td>"
             f"<td>{html.escape(str(u.get('Ürün Kodu','') or ''))}</td>"
             f"<td>{html.escape(str(u.get('Ürün Adı','') or ''))}</td>"
@@ -510,67 +368,48 @@ def fatura_html_sablonu(fatura, urunler):
             f"<td class='r'>{tl(u.get('KDV Tutarı', 0))}</td>"
             f"<td class='r'>—</td>"
             f"<td class='r'>{tl(u.get('KDV Hariç Tutar', 0))}</td>"
-            "</tr>"
+            f"</tr>"
         )
 
-    try:
-        net = float(fatura.get("BEDEL", 0) or 0)
-    except Exception:
-        net = 0.0
-    try:
-        kdv_toplam = float(fatura.get("KDV", 0) or 0)
-    except Exception:
-        kdv_toplam = 0.0
-    try:
-        toplam = float(fatura.get("TOPLAM", 0) or 0)
-    except Exception:
-        toplam = 0.0
+    net = float(fatura.get("BEDEL", 0) or 0)
+    kdv_toplam = float(fatura.get("KDV", 0) or 0)
+    toplam = float(fatura.get("TOPLAM", 0) or 0)
     ara = net + kdv_toplam
 
     kdv_satirlari = []
-    for tutar_key, matrah_key, label in (
-        ("KDV1", "MATRAH1 ", "%1"),
-        ("KDV10", "MATRAH10", "%10"),
-        ("KDV20", "MATRAH20", "%20"),
-    ):
-        try:
-            t = float(fatura.get(tutar_key, 0) or 0)
-        except Exception:
-            t = 0.0
-        try:
-            m = float(fatura.get(matrah_key, 0) or 0)
-        except Exception:
-            m = 0.0
+    for tutar_key, matrah_key, label in (("KDV1", "MATRAH1 ", "%1"), ("KDV10", "MATRAH10", "%10"), ("KDV20", "MATRAH20", "%20")):
+        t = float(fatura.get(tutar_key, 0) or 0)
+        m = float(fatura.get(matrah_key, 0) or 0)
         if t:
             kdv_satirlari.append(
-                "<tr><td>KDV "
-                + label
-                + " (Matrah: "
-                + tl(m)
-                + ")</td><td class='r'>"
-                + tl(t)
-                + "</td></tr>"
+                f"<tr><td>KDV {label} (Matrah: {tl(m)})</td><td class='r'>{tl(t)}</td></tr>"
             )
 
-    firma_adres_satiri = html.escape(" | ".join([x for x in [f_bolge, f_sehir] if x]))
-    alici_adres_satiri = html.escape(" | ".join([x for x in [alici_bolge, alici_sehir] if x]))
+    firma_adres_satiri = html.escape(" | ".join(x for x in [f_bolge, f_sehir] if x))
+    alici_adres_satiri = html.escape(" | ".join(x for x in [alici_bolge, alici_sehir] if x))
+
+    # Notlar
+    not_html = ""
+    notlar = fatura.get("NOTLAR") or []
+    if notlar:
+        not_html = "<div class='box' style='margin-top:12px;font-size:10px;'><b>Notlar:</b><br>" + "<br>".join(html.escape(n) for n in notlar[:15]) + "</div>"
 
     return f"""<!DOCTYPE html>
-<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<html><head><meta charset="UTF-8">
 <style>
-body{{font-family:'Tahoma','Times New Roman',Times,serif;font-size:11px;color:#666666;margin:16mm 13mm 12mm 13mm}}
-h1{{font-size:1.5em;text-transform:none;margin:0 0 10px 0;text-align:center}}
-h2{{font-size:1em;color:#7a1e1e;text-transform:uppercase;margin:7px 0 3px 0}}
+body{{font-family:Tahoma,serif;font-size:11px;color:#333;margin:14mm 12mm}}
+h1{{font-size:1.4em;text-align:center;margin:0 0 8px 0}}
+h2{{font-size:1em;color:#7a1e1e;text-transform:uppercase;margin:6px 0 3px 0}}
 table{{width:100%;border-collapse:collapse;font-size:11px}}
 th,td{{border:1px solid #000;padding:2px 5px}}
 th{{background:#ececec}}
 td.r,th.r{{text-align:right}}
 td.c,th.c{{text-align:center}}
 .nb td,.nb th{{border:none;padding:1px 0}}
-.box{{border:1px solid #000;padding:6px 8px;margin:5px 0}}
+.box{{border:1px solid #000;padding:6px 8px;margin:4px 0}}
 .w50{{width:50%;vertical-align:top}}
-.qr{{text-align:center;border:1px solid #000;padding:3px}}
-.tot td:first-child{{text-transform:uppercase;font-size:10.5px}}
+.qr{{text-align:center}}
+.tot td:first-child{{text-transform:uppercase}}
 .tot .r{{font-weight:bold}}
 .grand{{font-size:12px;font-weight:bold;border-top:2px solid #000}}
 .small{{font-size:9.5px;color:#555}}
@@ -587,7 +426,7 @@ td.c,th.c{{text-align:center}}
   <div>Vergi Dairesi: {f_vd}</div>
 </td>
 <td class="w50" style="text-align:center">
-  <div class="qr"><img src="{qr_url}" style="width:100px;height:100px" alt="QR Kod"/></div>
+  <div class="qr"><img src="{qr_url}" style="width:110px;height:110px" alt="QR"/></div>
   <div class="small">Doğrulama: {html.escape(dogrulama_linki)}</div>
 </td>
 </tr></table>
@@ -610,13 +449,15 @@ td.c,th.c{{text-align:center}}
 </div>
 
 <table>
-<thead><tr><th class="c">Sıra</th><th>Mal Hizmet Kodu</th><th>Mal Hizmet Adı</th><th class="c">Miktar</th><th class="r">Birim Fiyat</th><th class="r">İskonto Tutarı</th><th class="c">KDV Oranı</th><th class="r">KDV Tutarı</th><th class="r">Diğer Vergiler</th><th class="r">Mal Hizmet Tutarı</th></tr></thead>
-<tbody>
-{"".join(rows)}
-</tbody>
+<thead><tr>
+<th class="c">Sıra</th><th>Mal Hizmet Kodu</th><th>Mal Hizmet Adı</th><th class="c">Miktar</th>
+<th class="r">Birim Fiyat</th><th class="r">İskonto</th><th class="c">KDV Oranı</th>
+<th class="r">KDV Tutarı</th><th class="r">Diğer Vergiler</th><th class="r">Mal Hizmet Tutarı</th>
+</tr></thead>
+<tbody>{"".join(rows)}</tbody>
 </table>
 
-<table class="tot">
+<table class="tot" style="margin-top:8px;width:55%;margin-left:auto">
 <tr><td>Mal Hizmet Toplam Tutar</td><td class='r'>{tl(gross)}</td></tr>
 <tr><td>İskonto Tutarı</td><td class='r'>{tl(total_iskonto)}</td></tr>
 <tr><td>KDV Hariç Tutar</td><td class='r'>{tl(net)}</td></tr>
@@ -626,27 +467,22 @@ td.c,th.c{{text-align:center}}
 <tr class="grand"><td>ÖDENECEK TUTAR</td><td class='r'>{tl(toplam)}</td></tr>
 </table>
 
-<div class="small">Not: Bu belge fatura XML'i üzerinden otomatik olarak oluşturulmuştur; gösterilen veriler e-arşiv portalıyla aynı kaynaktan gelmektedir.</div>
-</body></html>
-"""
+{not_html}
+<div class="small" style="margin-top:10px">Not: Bu belge fatura XML'i üzerinden otomatik oluşturulmuştur.</div>
+</body></html>"""
 
-def xml_to_pdf(
-    xml_path,
-    output_pdf_path,
-    fallback_xslt_path=None,
-    bim_xslt_path=None,
-    fatura_verisi=None,
-    urunler=None,
-):
+def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None, fatura_verisi=None, urunler=None):
     notlar = []
+    dosya_adi = os.path.basename(xml_path)
     try:
         with open(xml_path, "rb") as f:
             raw_content = f.read()
-
         if raw_content.startswith(b"\xef\xbb\xbf"):
             raw_content = raw_content[3:]
 
         is_bim = b"1750051846" in raw_content or b"earsivbimxslt" in raw_content
+        if is_bim:
+            notlar.append(f"[{dosya_adi}] BIM faturası tespit edildi (VKN 1750051846 veya earsivbimxslt).")
 
         raw_content = re.sub(br"<\?xml-stylesheet[^>]*\?>", b"", raw_content)
         xml_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
@@ -662,13 +498,9 @@ def xml_to_pdf(
                         try:
                             deger = float(metin)
                             if "Price" in tag_name:
-                                elem.text = f"{deger:.4f}".rstrip("0").rstrip(".")
-                                if not elem.text:
-                                    elem.text = "0"
+                                elem.text = f"{deger:.4f}".rstrip("0").rstrip(".") or "0"
                             elif "Quantity" in tag_name:
-                                elem.text = f"{deger:.2f}".rstrip("0").rstrip(".")
-                                if not elem.text:
-                                    elem.text = "0"
+                                elem.text = f"{deger:.2f}".rstrip("0").rstrip(".") or "0"
                             else:
                                 elem.text = f"{deger:.2f}"
                         except Exception:
@@ -679,55 +511,41 @@ def xml_to_pdf(
             "cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
         }
         uuid_node = tree.find(".//cbc:UUID", namespaces)
-        fatura_uuid = (
-            uuid_node.text.strip() if uuid_node is not None and uuid_node.text else ""
-        )
+        fatura_uuid = uuid_node.text.strip() if uuid_node is not None and uuid_node.text else ""
 
         xslt_content = None
         xslt_kaynagi = None
 
-        # BIM faturalarında gömülü XSLT (2.0 + JS) genellikle bozuk HTML üretir → atla
         if not is_bim:
-            for idx_obj, obj in enumerate(
-                tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1
-            ):
-                xslt_content, coz_not = _xslt_icerigini_coz(
-                    obj.text, f"EmbeddedDocumentBinaryObject#{idx_obj}"
-                )
+            for idx_obj, obj in enumerate(tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1):
+                xslt_content, coz_not = _xslt_icerigini_coz(obj.text, f"Embedded#{idx_obj}")
                 if xslt_content:
                     xslt_kaynagi = coz_not
                     break
                 if coz_not:
-                    notlar.append(f"XSLT Uyarı: {coz_not}")
+                    notlar.append(f"[{dosya_adi}] XSLT Uyarı: {coz_not}")
 
             if not xslt_content:
                 for elem in tree.iter():
                     if elem.text and len(elem.text.strip()) > 100:
-                        tag_adi = (
-                            etree.QName(elem).localname if type(elem.tag) == str else "elem"
-                        )
-                        xslt_content, coz_not = _xslt_icerigini_coz(
-                            elem.text, f"Düğüm <{tag_adi}>"
-                        )
+                        tag_adi = etree.QName(elem).localname if type(elem.tag) == str else "elem"
+                        xslt_content, coz_not = _xslt_icerigini_coz(elem.text, f"Düğüm <{tag_adi}>")
                         if xslt_content:
                             xslt_kaynagi = coz_not
                             break
-                        if coz_not:
-                            notlar.append(f"XSLT Uyarı: {coz_not}")
         else:
-            notlar.append(
-                "BIM faturası tespit edildi; gömülü XSLT atlandı (XSLT 2.0/JS uyumsuzluğu)."
-            )
+            notlar.append(f"[{dosya_adi}] BIM → gömülü XSLT atlandı (XSLT 2.0 + JS uyumsuz).")
 
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
             with open(bim_xslt_path, "rb") as f_bim:
                 xslt_content = f_bim.read()
-                xslt_kaynagi = f"bim_sablon.xslt ({bim_xslt_path})"
+                xslt_kaynagi = f"bim_sablon.xslt"
+                notlar.append(f"[{dosya_adi}] bim_sablon.xslt yüklendi.")
 
         if not xslt_content and fallback_xslt_path and os.path.exists(fallback_xslt_path):
             with open(fallback_xslt_path, "rb") as f_sablon:
                 xslt_content = f_sablon.read()
-                xslt_kaynagi = f"sablon.xslt ({fallback_xslt_path})"
+                xslt_kaynagi = "sablon.xslt"
 
         transform = None
         xslt_parser = etree.XMLParser(recover=True, no_network=True, resolve_entities=False)
@@ -739,117 +557,65 @@ def xml_to_pdf(
 
         def sablon_derle(content_bytes):
             xslt_str = _xslt_10_uyumla(content_bytes.decode("utf-8", errors="ignore"))
-            xslt_str = re.sub(
-                r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)",
-                _seq_to_or,
-                xslt_str,
-            )
+            xslt_str = re.sub(r"([a-zA-Z0-9_:@/-]+)\s*=\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')*)\s*\)", _seq_to_or, xslt_str)
             xslt_root = etree.fromstring(xslt_str.encode("utf-8"), parser=xslt_parser)
             return etree.XSLT(xslt_root)
 
         if xslt_content and not is_bim:
             try:
                 transform = sablon_derle(xslt_content)
+                notlar.append(f"[{dosya_adi}] XSLT derlendi: {xslt_kaynagi}")
             except Exception as exc:
-                notlar.append(f"XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
-        elif xslt_content and is_bim:
-            try:
-                transform = sablon_derle(xslt_content)
-            except Exception as exc:
-                notlar.append(f"BIM XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
-
-        if transform is None and fallback_xslt_path and os.path.exists(fallback_xslt_path) and not is_bim:
-            try:
-                with open(fallback_xslt_path, "rb") as f_sablon:
-                    transform = sablon_derle(f_sablon.read())
-                notlar.append(f"XSLT Bilgi: Yedek sablon.xslt derlendi ({fallback_xslt_path}).")
-            except Exception as exc:
-                notlar.append(f"Yedek sablon.xslt Derleme Hatası: {exc}")
+                notlar.append(f"[{dosya_adi}] XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
 
         html_str = None
         if transform is not None:
             try:
                 html_str = str(transform(tree))
                 if not html_str or not html_str.strip():
-                    notlar.append(
-                        f"XSLT Çalıştırma Uyarısı [{xslt_kaynagi}]: Dönüşüm boş HTML üretti."
-                    )
+                    notlar.append(f"[{dosya_adi}] XSLT boş HTML üretti.")
                     html_str = None
                 elif not _html_yapisi_iyi_mi(html_str):
-                    notlar.append(
-                        f"XSLT Çalıştırma Uyarısı [{xslt_kaynagi}]: Çıktı yapısal HTML değil. "
-                        "Yedek şablona geçiliyor."
-                    )
+                    notlar.append(f"[{dosya_adi}] XSLT çıktısı yapısal HTML değil → yedek şablona geçiliyor.")
                     html_str = None
+                else:
+                    notlar.append(f"[{dosya_adi}] XSLT başarılı HTML üretti.")
             except Exception as exc:
-                notlar.append(f"XSLT Çalıştırma Hatası [{xslt_kaynagi}]: {exc}")
+                notlar.append(f"[{dosya_adi}] XSLT Çalıştırma Hatası: {exc}")
                 html_str = None
 
-        # BIM veya kalitesiz çıktı → her zaman temiz HTML şablonu
         if not html_str or is_bim:
             if fatura_verisi is None or urunler is None:
                 fatura_verisi, urunler = verileri_cikar(xml_path)
             if not fatura_verisi:
-                return False, " | ".join(notlar) + " | Fatura verisi çıkarılamadı."
+                notlar.append(f"[{dosya_adi}] Fatura verisi çıkarılamadı.")
+                return False, " | ".join(notlar)
             html_str = fatura_html_sablonu(fatura_verisi, urunler)
-            notlar.append(
-                "Yedek HTML Şablonu (fatura_html_sablonu) kullanıldı"
-                + (" [BIM faturası]" if is_bim else "")
-                + "."
-            )
+            notlar.append(f"[{dosya_adi}] Yedek HTML şablonu kullanıldı" + (" [BIM]" if is_bim else "") + ".")
 
         def resim_indirici(match):
             full_tag = match.group(0)
             resim_url = match.group(1)
             try:
-                if "qr.sovostr.com/qr?data=" in resim_url or fatura_uuid:
-                    if fatura_uuid:
-                        dogrulama_linki = (
-                            f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={fatura_uuid}"
-                        )
-                    else:
-                        dogrulama_linki = html.unescape(
-                            urllib.parse.unquote(resim_url.split("data=", 1)[-1])
-                        )
-                    safe_data = urllib.parse.quote(dogrulama_linki)
-                    hedef_url = (
-                        f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={safe_data}"
-                    )
-                    yeni_tag_format = (
-                        '<img src="{yeni_src}" style="width: 110px; height: 110px;" '
-                        'alt="QR Code" align="right" />'
-                    )
+                if "qr.sovostr.com" in resim_url or fatura_uuid:
+                    dogrulama = f"https://earsivportal.efatura.gov.tr/intragrs/sorgula.jsp?ettn={fatura_uuid}" if fatura_uuid else html.unescape(urllib.parse.unquote(resim_url.split("data=", 1)[-1]))
+                    hedef_url = f"https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={urllib.parse.quote(dogrulama)}"
+                    yeni_tag_format = '<img src="{yeni_src}" style="width:110px;height:110px" alt="QR"/>'
                 else:
                     hedef_url = urllib.parse.quote(resim_url, safe=":/&?=")
                     yeni_tag_format = full_tag.replace(resim_url, "{yeni_src}")
-
                 req = urllib.request.Request(hedef_url, headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(req, timeout=2) as response:
                     img_data = response.read()
-
-                ext = "png"
-                if "jpeg" in resim_url.lower() or "jpg" in resim_url.lower():
-                    ext = "jpeg"
-                yeni_src = (
-                    f"data:image/{ext};base64,{base64.b64encode(img_data).decode('utf-8')}"
-                )
+                ext = "jpeg" if "jpg" in resim_url.lower() or "jpeg" in resim_url.lower() else "png"
+                yeni_src = f"data:image/{ext};base64,{base64.b64encode(img_data).decode()}"
                 return yeni_tag_format.format(yeni_src=yeni_src)
             except Exception as exc:
-                notlar.append(f"Görsel/QR İndirme Uyarısı ({resim_url[:80]}): {exc}")
+                notlar.append(f"[{dosya_adi}] Görsel/QR uyarısı: {exc}")
                 return full_tag
 
-        html_str = re.sub(
-            r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>',
-            resim_indirici,
-            html_str,
-            flags=re.IGNORECASE,
-        )
-        html_str = re.sub(
-            r'href=["\']https?://[^"\']+\.css["\']',
-            'href=""',
-            html_str,
-            flags=re.IGNORECASE,
-        )
+        html_str = re.sub(r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>', resim_indirici, html_str, flags=re.IGNORECASE)
+        html_str = re.sub(r'href=["\']https?://[^"\']+\.css["\']', 'href=""', html_str, flags=re.IGNORECASE)
 
         if not os.path.exists(WK_PATH):
             motoru_indir()
@@ -860,7 +626,7 @@ def xml_to_pdf(
             "encoding": "UTF-8",
             "enable-local-file-access": "",
             "enable-javascript": "",
-            "javascript-delay": 300,
+            "javascript-delay": 200,
             "no-outline": None,
             "quiet": "",
             "load-error-handling": "ignore",
@@ -869,84 +635,53 @@ def xml_to_pdf(
         }
 
         try:
-            try:
-                pdfkit.from_string(
-                    html_str, output_pdf_path, configuration=config, options=options
-                )
-            except IOError as e:
-                if not (
-                    os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) > 10
-                ):
-                    raise e
+            pdfkit.from_string(html_str, output_pdf_path, configuration=config, options=options)
         except Exception as pdf_exc:
-            notlar.append(f"PDF Motoru Hatası (ilk deneme): {pdf_exc}")
+            notlar.append(f"[{dosya_adi}] PDF Motoru Hatası: {pdf_exc}")
             if fallback_xslt_path and os.path.exists(fallback_xslt_path) and not is_bim:
                 try:
                     with open(fallback_xslt_path, "rb") as f_sablon:
                         transform_yedek = sablon_derle(f_sablon.read())
                         html_str_yedek = str(transform_yedek(tree))
-                        html_str_yedek = re.sub(
-                            r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>',
-                            resim_indirici,
-                            html_str_yedek,
-                            flags=re.IGNORECASE,
-                        )
-                        pdfkit.from_string(
-                            html_str_yedek,
-                            output_pdf_path,
-                            configuration=config,
-                            options=options,
-                        )
-                        notlar.append(
-                            "PDF Motoru Yedek Denemesi: sablon.xslt ile başarılı oldu."
-                        )
+                        html_str_yedek = re.sub(r'<img[^>]*?src=["\'](https?://[^"\']+)["\'][^>]*>', resim_indirici, html_str_yedek, flags=re.IGNORECASE)
+                        pdfkit.from_string(html_str_yedek, output_pdf_path, configuration=config, options=options)
+                        notlar.append(f"[{dosya_adi}] Yedek sablon.xslt ile PDF başarılı.")
                 except Exception as yedek_exc:
-                    notlar.append(f"PDF Motoru Hatası (yedek sablon.xslt): {yedek_exc}")
+                    notlar.append(f"[{dosya_adi}] Yedek PDF de başarısız: {yedek_exc}")
                     return False, " | ".join(notlar)
             else:
                 return False, " | ".join(notlar)
 
         if not os.path.exists(output_pdf_path) or os.path.getsize(output_pdf_path) < 10:
-            notlar.append("PDF Hatası: Çıktı dosyası oluşmadı veya 10 bayttan küçük.")
+            notlar.append(f"[{dosya_adi}] PDF dosyası oluşmadı veya çok küçük.")
             return False, " | ".join(notlar)
 
         return True, " | ".join(notlar)
+
     except Exception as e:
-        tb_satir = traceback.format_exc().strip().splitlines()[-3:]
-        notlar.append(f"Teknik Hata: {e} ({' / '.join(tb_satir)})")
+        tb = traceback.format_exc().strip().splitlines()[-4:]
+        notlar.append(f"[{dosya_adi}] Teknik Hata: {e} || Trace: {' / '.join(tb)}")
         return False, " | ".join(notlar)
 
 # ==========================================
-# ANA EKRAN YÜZÜ
+# ANA EKRAN
 # ==========================================
 st.title("🚀 E-Fatura Toplu İşlem & Dönüştürücü")
-st.markdown(
-    "XML faturalarınızı veya faturaları içeren ZIP arşivlerini buraya yükleyin. "
-    "İşlem tamamlandığında **4 farklı dosya türü** hemen aşağıda belirecektir."
-)
+st.markdown("XML faturalarınızı veya ZIP arşivlerini yükleyin. İşlem bitince **4 dosya** oluşur.")
 
 alternatifler = alternatif_sunucu_bilgisi()
 sunucu_linkleri_md = " | ".join([f"[{ad}]({url})" for ad, url in alternatifler])
-st.info(
-    f"⚡ **Yoğunluk varsa bekleyin ya da alternatif sunuculara geçiş yapın:** {sunucu_linkleri_md}"
-)
+st.info(f"⚡ Yoğunluk varsa alternatif sunucular: {sunucu_linkleri_md}")
 
 if "son_yukleme_imzasi" not in st.session_state:
     st.session_state.son_yukleme_imzasi = None
 if "oto_indirilen_imza" not in st.session_state:
     st.session_state.oto_indirilen_imza = None
 
-uploaded_files = st.file_uploader(
-    "Fatura Arşivlerinizi Seçin (XML/ZIP)", accept_multiple_files=True, type=["xml", "zip"]
-)
+uploaded_files = st.file_uploader("Fatura Arşivlerinizi Seçin (XML/ZIP)", accept_multiple_files=True, type=["xml", "zip"])
 
-guncel_imza = (
-    tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else None
-)
-yeni_dosya_yuklendi = bool(guncel_imza) and (
-    guncel_imza != st.session_state.son_yukleme_imzasi
-)
-
+guncel_imza = tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else None
+yeni_dosya_yuklendi = bool(guncel_imza) and (guncel_imza != st.session_state.son_yukleme_imzasi)
 buton_basildi = st.button("Faturaları Çevir & Dönüştür", type="primary")
 
 if yeni_dosya_yuklendi:
@@ -956,73 +691,57 @@ oto_tetikle = yeni_dosya_yuklendi or buton_basildi
 
 if oto_tetikle:
     if not uploaded_files:
-        st.warning("Lütfen işlem yapmadan önce dosya yükleyin.")
+        st.warning("Önce dosya yükleyin.")
     else:
         durum_metni = st.empty()
         ilerleme_cubugu = st.progress(0)
 
         if not ISLEM_KILIDI.acquire(blocking=False):
-            durum_metni.warning(
-                f"⏳ Yoğunluk var; bekleyin ya da alternatif sunuculara geçiş yapın: {sunucu_linkleri_md}"
-            )
+            durum_metni.warning(f"⏳ Yoğunluk var. Alternatif: {sunucu_linkleri_md}")
             ISLEM_KILIDI.acquire()
 
         try:
-            durum_metni.info(
-                "Dosya yüklendi, arşivler açılıyor ve XML dosyaları taranıyor..."
-            )
-
+            durum_metni.info("Arşivler açılıyor, XML'ler taranıyor...")
             with tempfile.TemporaryDirectory() as work_dir:
                 xml_dosyalari = []
-
                 for uploaded_file in uploaded_files:
                     hedef_yol = os.path.join(work_dir, uploaded_file.name)
                     with open(hedef_yol, "wb") as f:
                         f.write(uploaded_file.getbuffer())
-
                 tum_arsivleri_ac(work_dir)
 
                 for root, _, files in os.walk(work_dir):
                     for file in files:
                         tam_yol = os.path.join(root, file)
                         if file.lower().endswith(".xml"):
-                            if tam_yol not in xml_dosyalari:
-                                xml_dosyalari.append(tam_yol)
-                        elif not file.lower().endswith(
-                            (".pdf", ".html", ".htm", ".xslt", ".png", ".jpg")
-                        ):
+                            xml_dosyalari.append(tam_yol)
+                        elif not file.lower().endswith((".pdf", ".html", ".htm", ".xslt", ".png", ".jpg")):
                             try:
                                 with open(tam_yol, "rb") as tf:
                                     head = tf.read(250)
                                     if b"<?xml" in head or b"<Invoice" in head:
-                                        if tam_yol not in xml_dosyalari:
-                                            xml_dosyalari.append(tam_yol)
+                                        xml_dosyalari.append(tam_yol)
                             except Exception:
                                 pass
 
                 if not xml_dosyalari:
                     ilerleme_cubugu.empty()
                     durum_metni.empty()
-                    st.error("Yüklenen dosyaların içinde geçerli bir XML bulunamadı.")
+                    st.error("Geçerli XML bulunamadı.")
                 else:
                     xml_dosyalari.sort(key=lambda x: faturanin_tarihini_bul(x))
                     toplam_fatura = len(xml_dosyalari)
-
                     merger = PdfMerger()
                     basarili_sayisi = 0
                     basarisiz_sayisi = 0
                     hata_loglari = []
-
                     fatura_listesi = []
                     urun_listesi = []
-
                     varsayilan_sablon = os.path.join(BASE_DIR, "sablon.xslt")
                     bim_sablon = os.path.join(BASE_DIR, "bim_sablon.xslt")
 
                     for idx, xml_yol in enumerate(xml_dosyalari):
-                        durum_metni.info(
-                            f"Fatura işleniyor: {idx + 1} / {toplam_fatura} ({os.path.basename(xml_yol)})"
-                        )
+                        durum_metni.info(f"İşleniyor: {idx+1}/{toplam_fatura} → {os.path.basename(xml_yol)}")
                         fatura_verisi, urunler = verileri_cikar(xml_yol)
                         if fatura_verisi:
                             fatura_listesi.append(fatura_verisi)
@@ -1031,8 +750,7 @@ if oto_tetikle:
 
                         pdf_cikti = os.path.join(work_dir, f"fatura_{idx}.pdf")
                         basarili_mi, hata_mesaji = xml_to_pdf(
-                            xml_yol,
-                            pdf_cikti,
+                            xml_yol, pdf_cikti,
                             fallback_xslt_path=varsayilan_sablon,
                             bim_xslt_path=bim_sablon,
                             fatura_verisi=fatura_verisi,
@@ -1043,14 +761,10 @@ if oto_tetikle:
                             merger.append(pdf_cikti)
                             basarili_sayisi += 1
                             if hata_mesaji:
-                                hata_loglari.append(
-                                    f"[BAŞARILI / UYARI] {os.path.basename(xml_yol)}: {hata_mesaji}"
-                                )
+                                hata_loglari.append(f"[BAŞARILI/UYARI] {hata_mesaji}")
                         else:
                             basarisiz_sayisi += 1
-                            hata_loglari.append(
-                                f"[HATA] {os.path.basename(xml_yol)}: {hata_mesaji}"
-                            )
+                            hata_loglari.append(f"[HATA] {hata_mesaji}")
 
                         try:
                             os.remove(xml_yol)
@@ -1063,20 +777,13 @@ if oto_tetikle:
                     ilerleme_cubugu.empty()
 
                     if basarili_sayisi > 0:
-                        durum_metni.info(
-                            "Birleştirilmiş PDF, CSV ve Excel dosyaları hazırlanıyor..."
-                        )
-                        st.success(
-                            f"✅ İşlem Tamamlandı! {basarili_sayisi} adet fatura dönüştürüldü."
-                        )
+                        durum_metni.info("PDF, CSV ve Excel hazırlanıyor...")
+                        st.success(f"✅ {basarili_sayisi} fatura dönüştürüldü.")
                         st.markdown("---")
-
                         col1, col2 = st.columns(2)
                         col3, col4 = st.columns(2)
 
-                        final_pdf_yolu = os.path.join(
-                            work_dir, "BIRLESTIRILMIS_FATURALAR.pdf"
-                        )
+                        final_pdf_yolu = os.path.join(work_dir, "BIRLESTIRILMIS_FATURALAR.pdf")
                         merger.write(final_pdf_yolu)
                         merger.close()
                         with open(final_pdf_yolu, "rb") as pdf_file:
@@ -1087,156 +794,71 @@ if oto_tetikle:
                             pass
 
                         islem_anahtari = (guncel_imza, basarili_sayisi, len(PDFbyte))
-                        if (
-                            len(PDFbyte) <= MAX_AUTO_DOWNLOAD_BYTES
-                            and st.session_state.oto_indirilen_imza != islem_anahtari
-                        ):
+                        if len(PDFbyte) <= MAX_AUTO_DOWNLOAD_BYTES and st.session_state.oto_indirilen_imza != islem_anahtari:
                             st.session_state.oto_indirilen_imza = islem_anahtari
                             blob_b64 = base64.b64encode(PDFbyte).decode("ascii")
                             js_kodu = f"""
                             <script>
-                                setTimeout(function() {{
-                                    try {{
-                                        var b64 = "{blob_b64}";
-                                        var binary = atob(b64);
-                                        var len = binary.length;
-                                        var bytes = new Uint8Array(len);
-                                        for (var i = 0; i < len; i++) {{
-                                            bytes[i] = binary.charCodeAt(i);
-                                        }}
-                                        var blob = new Blob([bytes], {{type: "application/pdf"}});
-                                        var url = URL.createObjectURL(blob);
-                                        var a = document.createElement("a");
-                                        a.href = url;
-                                        a.download = "BIRLESTIRILMIS_FATURALAR.pdf";
-                                        document.body.appendChild(a);
-                                        a.click();
-                                        document.body.removeChild(a);
-                                        setTimeout(function() {{ URL.revokeObjectURL(url); }}, 4000);
-                                    }} catch (err) {{
-                                        console.warn("Otomatik indirme engellendi:", err);
-                                    }}
-                                }}, 250);
-                            </script>
-                            """
+                            setTimeout(function(){{
+                                try{{
+                                    var b64="{blob_b64}";
+                                    var binary=atob(b64);
+                                    var bytes=new Uint8Array(binary.length);
+                                    for(var i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+                                    var blob=new Blob([bytes],{{type:"application/pdf"}});
+                                    var url=URL.createObjectURL(blob);
+                                    var a=document.createElement("a");
+                                    a.href=url; a.download="BIRLESTIRILMIS_FATURALAR.pdf";
+                                    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+                                    setTimeout(function(){{URL.revokeObjectURL(url);}},4000);
+                                }}catch(e){{console.warn(e);}}
+                            }},250);
+                            </script>"""
                             components.html(js_kodu, height=1)
                             del blob_b64
                         elif len(PDFbyte) > MAX_AUTO_DOWNLOAD_BYTES:
-                            st.info(
-                                "Birleştirilmiş PDF 15 MB'tan büyük olduğu için tarayıcıyı kilitlememek adına "
-                                "otomatik indirilmedi; aşağıdaki **1. Birleştirilmiş PDF İndir** butonundan indirebilirsiniz."
-                            )
+                            st.info("PDF 15 MB'tan büyük, otomatik indirilmedi. Butondan indirin.")
 
                         with col1:
-                            st.download_button(
-                                label="📄 1. Birleştirilmiş PDF İndir",
-                                data=PDFbyte,
-                                file_name="BIRLESTIRILMIS_FATURALAR.pdf",
-                                mime="application/pdf",
-                                use_container_width=True,
-                            )
+                            st.download_button("📄 1. Birleştirilmiş PDF İndir", data=PDFbyte, file_name="BIRLESTIRILMIS_FATURALAR.pdf", mime="application/pdf", use_container_width=True)
 
                         if fatura_listesi:
                             df_fatura = pd.DataFrame(fatura_listesi)
-
-                            luca_cols = [
-                                "F.TARİH",
-                                "F.NO",
-                                "FİRMA İSMİ",
-                                "BEDEL",
-                                "KDV",
-                                "TOPLAM",
-                                "MATRAH1 ",
-                                "KDV1",
-                                "MATRAH10",
-                                "KDV10",
-                                "MATRAH20",
-                                "KDV20",
-                            ]
-                            df_csv = df_fatura[luca_cols]
-                            csv_data = df_csv.to_csv(
-                                index=False, sep=";", decimal=","
-                            ).encode("cp1254", errors="replace")
+                            luca_cols = ["F.TARİH", "F.NO", "FİRMA İSMİ", "BEDEL", "KDV", "TOPLAM", "MATRAH1 ", "KDV1", "MATRAH10", "KDV10", "MATRAH20", "KDV20"]
+                            df_csv = df_fatura[[c for c in luca_cols if c in df_fatura.columns]]
+                            csv_data = df_csv.to_csv(index=False, sep=";", decimal=",").encode("cp1254", errors="replace")
                             with col2:
-                                st.download_button(
-                                    label="📑 2. Luca CSV Aktarım",
-                                    data=csv_data,
-                                    file_name="LUCA_AKTARIM.csv",
-                                    mime="text/csv",
-                                    use_container_width=True,
-                                )
+                                st.download_button("📑 2. Luca CSV Aktarım", data=csv_data, file_name="LUCA_AKTARIM.csv", mime="text/csv", use_container_width=True)
 
                             io_fatura = io.BytesIO()
-                            df_fatura.to_excel(
-                                io_fatura,
-                                index=False,
-                                engine="openpyxl",
-                                sheet_name="Faturalar",
-                            )
+                            df_fatura.to_excel(io_fatura, index=False, engine="openpyxl", sheet_name="Faturalar")
                             io_fatura.seek(0)
                             with col3:
-                                st.download_button(
-                                    label="📊 3. Fatura Excel Listesi",
-                                    data=io_fatura,
-                                    file_name="FATURA_LISTESI.xlsx",
-                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    use_container_width=True,
-                                )
+                                st.download_button("📊 3. Fatura Excel Listesi", data=io_fatura, file_name="FATURA_LISTESI.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
 
                             if urun_listesi:
                                 df_urun = pd.DataFrame(urun_listesi)
                                 io_urun = io.BytesIO()
-                                df_urun.to_excel(
-                                    io_urun,
-                                    index=False,
-                                    engine="openpyxl",
-                                    sheet_name="Ürünler",
-                                )
+                                df_urun.to_excel(io_urun, index=False, engine="openpyxl", sheet_name="Ürünler")
                                 io_urun.seek(0)
                                 with col4:
-                                    st.download_button(
-                                        label="📦 4. Ürün Excel Listesi",
-                                        data=io_urun,
-                                        file_name="URUN_LISTESI.xlsx",
-                                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        use_container_width=True,
-                                    )
-                        gc.collect()
-                        durum_metni.empty()
+                                    st.download_button("📦 4. Ürün Excel Listesi", data=io_urun, file_name="URUN_LISTESI.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
 
+                        durum_metni.empty()
                         st.markdown("---")
                         if basarisiz_sayisi > 0:
-                            st.info(
-                                f"Not: {basarisiz_sayisi} adet fatura sorunlu olduğu için atlandı."
-                            )
+                            st.info(f"{basarisiz_sayisi} fatura atlandı.")
                         if hata_loglari:
-                            with st.expander(
-                                f"⚠️ Hata & Şablon Loglarını Görmek İçin Tıklayın ({len(hata_loglari)} kayıt)",
-                                expanded=True,
-                            ):
-                                st.text_area(
-                                    "İşlem Logları",
-                                    value="\n".join(hata_loglari),
-                                    height=240,
-                                )
+                            with st.expander(f"⚠️ Hata & Şablon Logları ({len(hata_loglari)} kayıt)", expanded=True):
+                                st.text_area("Detaylı Log", value="\n\n".join(hata_loglari), height=320)
                     else:
                         durum_metni.empty()
                         st.error("Hiçbir fatura dönüştürülemedi.")
                         if hata_loglari:
-                            with st.expander(
-                                f"⚠️ Hata & Şablon Loglarını Görmek İçin Tıklayın ({len(hata_loglari)} kayıt)",
-                                expanded=True,
-                            ):
-                                st.text_area(
-                                    "İşlem Logları",
-                                    value="\n".join(hata_loglari),
-                                    height=240,
-                                )
+                            with st.expander("⚠️ Hata Logları", expanded=True):
+                                st.text_area("Log", value="\n\n".join(hata_loglari), height=320)
         finally:
             ISLEM_KILIDI.release()
 
 st.markdown("---")
-st.caption(
-    f"Alternatif sunucular: {sunucu_linkleri_md} | Güvenlik Notu: Yüklenen tüm faturalar ve oluşturulan belgeler, "
-    "işlem biter bitmez sunucudan kalıcı olarak silinir."
-)
+st.caption(f"Alternatif sunucular: {sunucu_linkleri_md} | Yüklenen dosyalar işlem bitince silinir.")
