@@ -366,7 +366,7 @@ def verileri_cikar(xml_path):
         return None, []
 
 # ==========================================
-# ŞABLON YARDIMCILARI (şablonu düzgün fatura)
+# ŞABLON YARDIMCILARI
 # ==========================================
 def _xslt_icerigini_coz(raw_text, kaynak_adi="XML"):
     if not raw_text:
@@ -543,11 +543,11 @@ def fatura_html_sablonu(fatura, urunler):
             m = 0.0
         if t:
             kdv_satirlari.append(
-                "<tr><td class='nb'>KDV "
+                "<tr><td>KDV "
                 + label
-                + "</td><td class='nb r'>"
+                + " (Matrah: "
                 + tl(m)
-                + "</td><td class='nb r'>"
+                + ")</td><td class='r'>"
                 + tl(t)
                 + "</td></tr>"
             )
@@ -753,7 +753,6 @@ def xml_to_pdf(
             except Exception as exc:
                 notlar.append(f"XSLT Derleme Hatası [{xslt_kaynagi}]: {exc}")
         elif xslt_content and is_bim:
-            # BIM XSLT denenebilir ama kalite kontrolü ile yedeklenecek
             try:
                 transform = sablon_derle(xslt_content)
             except Exception as exc:
