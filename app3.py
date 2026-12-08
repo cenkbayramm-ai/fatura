@@ -514,7 +514,6 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         xslt_content = None
         xslt_kaynagi = None
 
-        # Gömülü XSLT (BIM değilse)
         if not is_bim:
             for idx_obj, obj in enumerate(tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1):
                 xslt_content, coz_not = _xslt_icerigini_coz(obj.text, f"Embedded#{idx_obj}")
@@ -535,14 +534,12 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
         else:
             notlar.append(f"[{dosya_adi}] BIM → gömülü XSLT atlandı (XSLT 2.0 + JS uyumsuz).")
 
-        # bim_sablon.xslt (BIM için öncelikli)
         if not xslt_content and is_bim and bim_xslt_path and os.path.exists(bim_xslt_path):
             with open(bim_xslt_path, "rb") as f_bim:
                 xslt_content = f_bim.read()
                 xslt_kaynagi = "bim_sablon.xslt"
                 notlar.append(f"[{dosya_adi}] bim_sablon.xslt yüklendi.")
 
-        # Genel yedek sablon.xslt
         if not xslt_content and fallback_xslt_path and os.path.exists(fallback_xslt_path):
             with open(fallback_xslt_path, "rb") as f_sablon:
                 xslt_content = f_sablon.read()
@@ -564,9 +561,14 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 xslt_str,
             )
             xslt_root = etree.fromstring(xslt_str.encode("utf-8"), parser=xslt_parser)
+            root_local = etree.QName(xslt_root).localname if isinstance(xslt_root.tag, str) else ""
+            if root_local not in ("stylesheet", "transform"):
+                raise ValueError(f"Geçersiz XSLT kök etiketi: <{xslt_root.tag}>")
+            for child in xslt_root:
+                if isinstance(child.tag, str) and child.nsmap.get(etree.QName(child).prefix) is None and etree.QName(child).namespace is None:
+                    raise ValueError(f"Üst seviyede isim uzaysız <{etree.QName(child).localname}> düğümü bulundu")
             return etree.XSLT(xslt_root)
 
-        # Artık BIM olsa bile xslt_content varsa derle
         if xslt_content:
             try:
                 transform = sablon_derle(xslt_content)
@@ -591,7 +593,6 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                 notlar.append(f"[{dosya_adi}] XSLT Çalıştırma Hatası: {exc}")
                 html_str = None
 
-        # Sadece transform başarısızsa veya kalitesizse yedek HTML
         if not html_str:
             if fatura_verisi is None or urunler is None:
                 fatura_verisi, urunler = verileri_cikar(xml_path)
