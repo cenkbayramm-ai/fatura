@@ -24,6 +24,7 @@ jobs:
       - name: Uygulamaları Ziyaret Et ve Uyandır
         run: |
           python - << 'EOF'
+          import time
           from playwright.sync_api import sync_playwright
 
           urls = [
@@ -33,7 +34,6 @@ jobs:
           ]
 
           def uyku_butonunu_bul(page):
-              # Ana sayfa ve varsa iframe'lerde olası uyandırma butonlarını ara
               frames = [page.main_frame] + [f for f in page.frames if f != page.main_frame]
               patterns = [
                   "Yes, get this app back up!",
@@ -50,6 +50,17 @@ jobs:
                       if css_loc.count() > 0:
                           return css_loc.first
               return None
+
+          def uygulama_ayakta_mi(page):
+              frames = [page.main_frame] + [f for f in page.frames if f != page.main_frame]
+              for frame in frames:
+                  try:
+                      txt = frame.inner_text("body") or ""
+                      if any(k in txt for k in ("E-Fatura", "Fatura Arşivlerinizi Seçin", "Faturaları Çevir")):
+                          return True
+                  except Exception:
+                      pass
+              return False
 
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
@@ -71,20 +82,43 @@ jobs:
                           print(f"Uyku ekranı algılandı, butona tıklanıyor: {url}")
                           btn.scroll_into_view_if_needed()
                           btn.click(force=True)
-                          page.wait_for_timeout(25000)
-                          page.reload(wait_until="domcontentloaded")
-                          page.wait_for_timeout(8000)
                       else:
-                          print(f"Uyku butonu bulunamadı (uyanık veya farklı ekran): {url}")
+                          print(f"İlk kontrolde uyku butonu yok: {url}")
+
+                      # Uygulama ayağa kalkana kadar en fazla 120 saniye (12 x 10sn) bekle
+                      ayağa_kalkti = False
+                      for deneme in range(1, 13):
+                          page.wait_for_timeout(10000)
+                          if uygulama_ayakta_mi(page):
+                              ayağa_kalkti = True
+                              print(f"Uygulama ayakta (deneme {deneme}/12): {url}")
+                              break
+                          # Buton hala duruyorsa tekrar basmayı dene
+                          tekrar_btn = uyku_butonunu_bul(page)
+                          if tekrar_btn is not None:
+                              print(f"Buton hala görünür (deneme {deneme}/12), tekrar tıklanıyor...")
+                              try:
+                                  tekrar_btn.click(force=True)
+                              except Exception:
+                                  pass
+
+                      if not ayağa_kalkti:
+                          print(f"Sayfa yenileniyor ve son kontrol yapılıyor: {url}")
+                          page.reload(wait_until="domcontentloaded")
+                          page.wait_for_timeout(10000)
+                          ayağa_kalkti = uygulama_ayakta_mi(page)
 
                       title = page.title()
-                      body_snippet = " ".join((page.inner_text("body") or "").split())[:180]
-                      print(f"Başlık: {title!r} | İçerik özeti: {body_snippet!r}")
+                      body_snippet = " ".join((page.inner_text("body") or "").split())[:200]
+                      print(f"Ayakta mı: {ayağa_kalkti} | Başlık: {title!r} | İçerik: {body_snippet!r}")
+                      if not ayağa_kalkti:
+                          has_error = True
                   except Exception as e:
                       has_error = True
                       print(f"HATA ({url}): {type(e).__name__}: {e}")
                   finally:
                       page.close()
+                      time.sleep(2)
 
               context.close()
               browser.close()
