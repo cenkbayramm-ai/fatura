@@ -17,14 +17,14 @@ jobs:
 
       - name: Playwright Kurulumu
         run: |
+          python -m pip install --upgrade pip
           pip install playwright
-          playwright install chromium
+          python -m playwright install chromium
 
       - name: Uygulamaları Ziyaret Et ve Uyandır
         run: |
           python - << 'EOF'
           from playwright.sync_api import sync_playwright
-          import time
 
           urls = [
               "https://fatura-2.streamlit.app/",
@@ -32,24 +32,63 @@ jobs:
               "https://fatura-4.streamlit.app/",
           ]
 
+          def uyku_butonunu_bul(page):
+              # Ana sayfa ve varsa iframe'lerde olası uyandırma butonlarını ara
+              frames = [page.main_frame] + [f for f in page.frames if f != page.main_frame]
+              patterns = [
+                  "Yes, get this app back up!",
+                  "get this app back up",
+                  "Wake up",
+                  "uyandır",
+              ]
+              for frame in frames:
+                  for pat in patterns:
+                      loc = frame.get_by_role("button", name=pat, exact=False)
+                      if loc.count() > 0:
+                          return loc.first
+                      css_loc = frame.locator(f'button:has-text("{pat}")')
+                      if css_loc.count() > 0:
+                          return css_loc.first
+              return None
+
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
+              context = browser.new_context(
+                  user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+              )
+              has_error = False
+
               for url in urls:
-                  print(f"Kontrol ediliyor: {url}")
-                  page = browser.new_page()
+                  print(f"=== Kontrol ediliyor: {url} ===")
+                  page = context.new_page()
+                  page.set_default_timeout(60000)
                   try:
-                      page.goto(url, timeout=60000)
-                      time.sleep(5)
-                      button = page.locator('button:has-text("Yes, get this app back up!")')
-                      if button.count() > 0:
-                          print(f"Uyuyordu, butonuna tıklandı: {url}")
-                          button.click()
-                          time.sleep(20)
+                      page.goto(url, wait_until="domcontentloaded")
+                      page.wait_for_timeout(8000)
+
+                      btn = uyku_butonunu_bul(page)
+                      if btn is not None:
+                          print(f"Uyku ekranı algılandı, butona tıklanıyor: {url}")
+                          btn.scroll_into_view_if_needed()
+                          btn.click(force=True)
+                          page.wait_for_timeout(25000)
+                          page.reload(wait_until="domcontentloaded")
+                          page.wait_for_timeout(8000)
                       else:
-                          print(f"Zaten uyanık: {url}")
+                          print(f"Uyku butonu bulunamadı (uyanık veya farklı ekran): {url}")
+
+                      title = page.title()
+                      body_snippet = " ".join((page.inner_text("body") or "").split())[:180]
+                      print(f"Başlık: {title!r} | İçerik özeti: {body_snippet!r}")
                   except Exception as e:
-                      print(f"Hata ({url}): {e}")
+                      has_error = True
+                      print(f"HATA ({url}): {type(e).__name__}: {e}")
                   finally:
                       page.close()
+
+              context.close()
               browser.close()
+
+              if has_error:
+                  raise SystemExit(1)
           EOF
