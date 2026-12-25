@@ -469,9 +469,48 @@ td.c,th.c{{text-align:center}}
 <div class="small" style="margin-top:10px">Not: Bu belge fatura XML'i üzerinden otomatik oluşturulmuştur.</div>
 </body></html>"""
 
+def _wk_ayarlari(disable_js=True):
+    options = {
+        "page-size": "A4",
+        "encoding": "UTF-8",
+        "enable-local-file-access": "",
+        "margin-top": "8mm",
+        "margin-bottom": "8mm",
+        "margin-left": "8mm",
+        "margin-right": "8mm",
+        "no-outline": None,
+        "quiet": "",
+        "load-error-handling": "ignore",
+        "load-media-error-handling": "ignore",
+        "zoom": "0.80",
+    }
+    if disable_js:
+        options["disable-javascript"] = ""
+    else:
+        options["enable-javascript"] = ""
+        options["javascript-delay"] = 200
+    return options
+
 def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path=None, fatura_verisi=None, urunler=None):
     notlar = []
     dosya_adi = os.path.basename(xml_path)
+
+    # --- HIZLANDIRMA: Aynı isimde hazır .html varsa XSLT'yi atla ---
+    ayni_isim_html = os.path.splitext(xml_path)[0] + ".html"
+    if os.path.exists(ayni_isim_html):
+        try:
+            with open(ayni_isim_html, "r", encoding="utf-8", errors="ignore") as f_html:
+                html_str = f_html.read()
+            if _html_yapisi_iyi_mi(html_str):
+                if not os.path.exists(WK_PATH):
+                    motoru_indir()
+                config = pdfkit.configuration(wkhtmltopdf=WK_PATH)
+                pdfkit.from_string(html_str, output_pdf_path, configuration=config, options=_wk_ayarlari(disable_js=True))
+                if os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) >= 10:
+                    return True, f"[{dosya_adi}] Hazır HTML kullanıldı (hızlı mod)."
+        except Exception as e:
+            notlar.append(f"[{dosya_adi}] Hazır HTML okunamadı, XML'e dönülüyor: {e}")
+
     try:
         with open(xml_path, "rb") as f:
             raw_content = f.read()
@@ -516,21 +555,23 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
 
         if not is_bim:
             for idx_obj, obj in enumerate(tree.findall(".//cbc:EmbeddedDocumentBinaryObject", namespaces), start=1):
-                xslt_content, coz_not = _xslt_icerigini_coz(obj.text, f"Embedded#{idx_obj}")
-                if xslt_content:
-                    xslt_kaynagi = coz_not
-                    break
-                if coz_not:
-                    notlar.append(f"[{dosya_adi}] XSLT Uyarı: {coz_not}")
+                if obj.text and len(obj.text) <= 500000:
+                    xslt_content, coz_not = _xslt_icerigini_coz(obj.text, f"Embedded#{idx_obj}")
+                    if xslt_content:
+                        xslt_kaynagi = coz_not
+                        break
+                    if coz_not:
+                        notlar.append(f"[{dosya_adi}] XSLT Uyarı: {coz_not}")
 
             if not xslt_content:
                 for elem in tree.iter():
-                    if elem.text and len(elem.text.strip()) > 100:
+                    if elem.text and 100 < len(elem.text) <= 500000:
                         tag_adi = etree.QName(elem).localname if type(elem.tag) == str else "elem"
-                        xslt_content, coz_not = _xslt_icerigini_coz(elem.text, f"Düğüm <{tag_adi}>")
-                        if xslt_content:
-                            xslt_kaynagi = coz_not
-                            break
+                        if "BinaryObject" in tag_adi or "XSLT" in tag_adi.upper():
+                            xslt_content, coz_not = _xslt_icerigini_coz(elem.text, f"Düğüm <{tag_adi}>")
+                            if xslt_content:
+                                xslt_kaynagi = coz_not
+                                break
         else:
             notlar.append(f"[{dosya_adi}] BIM → gömülü XSLT atlandı (XSLT 2.0 + JS uyumsuz).")
 
@@ -611,7 +652,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
                     hedef_url = urllib.parse.quote(resim_url, safe=":/&?=")
                     yeni_tag_format = full_tag.replace(resim_url, "{yeni_src}")
                 req = urllib.request.Request(hedef_url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=2) as response:
+                with urllib.request.urlopen(req, timeout=1) as response:
                     img_data = response.read()
                 ext = "jpeg" if "jpg" in resim_url.lower() or "jpeg" in resim_url.lower() else "png"
                 yeni_src = f"data:image/{ext};base64,{base64.b64encode(img_data).decode()}"
@@ -627,18 +668,7 @@ def xml_to_pdf(xml_path, output_pdf_path, fallback_xslt_path=None, bim_xslt_path
             motoru_indir()
 
         config = pdfkit.configuration(wkhtmltopdf=WK_PATH)
-        options = {
-            "page-size": "A4",
-            "encoding": "UTF-8",
-            "enable-local-file-access": "",
-            "enable-javascript": "",
-            "javascript-delay": 200,
-            "no-outline": None,
-            "quiet": "",
-            "load-error-handling": "ignore",
-            "load-media-error-handling": "ignore",
-            "zoom": "0.85",
-        }
+        options = _wk_ayarlari(disable_js=not is_bim)
 
         try:
             pdfkit.from_string(html_str, output_pdf_path, configuration=config, options=options)
